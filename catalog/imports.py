@@ -124,3 +124,27 @@ def attach_trailer(data, tmdb, log=None):
         data["trailer_url"] = url
         if log:
             log.write(f"Trailer: {url}")
+
+
+def ensure_trailer(movie, api_key, log=None):
+    """Fetch and persist the trailer for a movie if it has none.
+
+    Returns the YouTube embed URL when successful, else None.
+    """
+    if movie.trailer_url:
+        return movie.youtube_embed_url
+    try:
+        from catalog.metadata import TmdbProvider
+
+        url = TmdbProvider(api_key).trailer(movie.title, movie.year)
+    except Exception as exc:
+        if log:
+            log.warning(f"Trailer lookup failed for {movie.title!r}: {exc}")
+        return None
+    if not url:
+        return None
+    movie.trailer_url = url
+    movie.save(update_fields=["trailer_url", "updated_at"])
+    if log:
+        log.write(f"Trailer found for {movie.title!r}: {url}")
+    return movie.youtube_embed_url

@@ -1,6 +1,8 @@
+from django.conf import settings
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, render
 
+from .imports import ensure_trailer
 from .models import Genre, Language, Movie
 
 
@@ -70,4 +72,6 @@ def movie_detail(request, pk):
     movie = get_object_or_404(
         Movie.objects.prefetch_related("genres", "languages", "subtitles"), pk=pk
     )
+    if not movie.trailer_url and settings.TMDB_API_KEY:
+        ensure_trailer(movie, settings.TMDB_API_KEY)
     return render(request, "catalog/movie_detail.html", {"movie": movie})

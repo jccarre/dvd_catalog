@@ -103,18 +103,29 @@ coverage if you ever need it.
 
 ## Trailers
 
-The movie detail page embeds the YouTube trailer when `trailer_url` is set,
-and shows a "Search the trailer on YouTube" link otherwise. To auto-fill
-trailers during imports, set a free TMDB key
+The movie detail page embeds the YouTube trailer **directly in the page** when
+`trailer_url` is set, and shows a "Search the trailer on YouTube" link
+otherwise.
+
+To fill trailers automatically, set a free TMDB key
 (<https://www.themoviedb.org/settings/api>):
 
 ```bash
 export TMDB_API_KEY="your-tmdb-key"    # or pass --tmdb-key
 ```
 
-Both import commands then fetch the official trailer from TMDB (trying
-fr-FR first, then en-US). You can also set or edit `trailer_url` manually in
-the admin or via the CSV column of the same name.
+With the key set, trailers are filled two ways:
+
+- at **import time** (both import commands fetch the official trailer,
+  trying fr-FR first then en-US), and
+- at **browsing time**: the first time you open the page of a movie that has
+  no trailer yet, the site fetches it from TMDB, saves it, and shows the
+  player immediately — no re-import needed. The lookup happens once per
+  movie (the URL is then stored in the database).
+
+You can also set or edit `trailer_url` manually in the admin or via the CSV
+column of the same name. Without a TMDB key, only the manual/search-link
+paths are available.
 
 Tips:
 - Photograph the back covers straight-on with the barcode sharp and unglare-y;

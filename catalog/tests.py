@@ -643,3 +643,71 @@ class LoggingRegressionTests(TestCase):
         )
         self.assertNotIn("Caw", queried)
         self.assertEqual(found["title"], "The Woodsman")
+
+
+class EnsureTrailerTests(TestCase):
+    def test_ensure_trailer_fetches_and_persists(self):
+        from unittest.mock import patch
+
+        from catalog.imports import ensure_trailer
+        from catalog.metadata import TmdbProvider
+        from catalog.models import Movie
+
+        def fetcher(url, timeout):
+            if "/search/movie" in url:
+                return b'{"results":[{"id":7}]}'
+            return b'{"results":[{"site":"YouTube","type":"Trailer","key":"load1234567"}]}'
+
+        movie = make_movie(title="Lazy Trailer Film", year=2001)
+        with patch(
+            "catalog.metadata.TmdbProvider",
+            lambda key: TmdbProvider(key, fetcher=fetcher),
+        ):
+            embed = ensure_trailer(movie, "tmdbkey")
+
+        self.assertEqual(embed, "https://www.youtube.com/embed/load1234567")
+        movie.refresh_from_db()
+        self.assertEqual(movie.trailer_url, "https://www.youtube.com/watch?v=load1234567")
+
+    def test_ensure_trailer_no_result_keeps_fallback(self):
+        from unittest.mock import patch
+
+        from catalog.imports import ensure_trailer
+        from catalog.metadata import TmdbProvider
+
+        movie = make_movie(title="No Trailer Anywhere", year=2001)
+        with patch(
+            "catalog.metadata.TmdbProvider",
+            lambda key: TmdbProvider(
+                key, fetcher=lambda url, timeout: b'{"results":[]}'
+            ),
+        ):
+            embed = ensure_trailer(movie, "tmdbkey")
+        self.assertIsNone(embed)
+        movie.refresh_from_db()
+        self.assertEqual(movie.trailer_url, "")
+
+    def test_ensure_trailer_already_set_is_noop(self):
+        from catalog.imports import ensure_trailer
+
+        movie = make_movie(title="Has Trailer", year=2001)
+        movie.trailer_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        movie.save()
+        embed = ensure_trailer(movie, "should-not-be-used")
+        self.assertEqual(embed, "https://www.youtube.com/embed/dQw4w9WgXcQ")
+
+    def test_detail_view_fetches_trailer_when_key_configured(self):
+        from unittest.mock import patch
+
+        from catalog.imports import ensure_trailer as ensure
+        from catalog.models import Movie
+
+        movie = make_movie(title="View Fetch Film", year=2001)
+        with patch(
+            "catalog.views.ensure_trailer",
+            wraps=ensure,
+        ) as spy, patch("catalog.views.settings") as fake_settings:
+            fake_settings.TMDB_API_KEY = "tmdbkey"
+            self.client.get(movie.get_absolute_url())
+        self.assertTrue(spy.called)
+        del Movie
