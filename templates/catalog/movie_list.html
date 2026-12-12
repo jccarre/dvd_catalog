@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Browse my DVDs{% endblock %}
+
+{% block content %}
+<div class="layout">
+  <aside class="filters">
+    <h2>Filters</h2>
+    <form method="get" action="{% url 'catalog:list' %}">
+      {% if active.q %}<input type="hidden" name="q" value="{{ active.q }}">{% endif %}
+      {% if active.sort %}<input type="hidden" name="sort" value="{{ active.sort }}">{% endif %}
+
+      <fieldset>
+        <legend>Genre</legend>
+        <select name="genre">
+          <option value="">All genres</option>
+          {% for genre in genres %}
+            <option value="{{ genre.slug }}" {% if active.genre == genre.slug %}selected{% endif %}>{{ genre.name }}</option>
+          {% endfor %}
+        </select>
+      </fieldset>
+
+      <fieldset>
+        <legend>Rating</legend>
+        <select name="rating">
+          <option value="">All ratings</option>
+          {% for value, label in ratings %}
+            <option value="{{ value }}" {% if active.rating == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </fieldset>
+
+      <fieldset>
+        <legend>Language</legend>
+        <select name="language">
+          <option value="">Any language</option>
+          {% for language in languages %}
+            <option value="{{ language.slug }}" {% if active.language == language.slug %}selected{% endif %}>{{ language.name }}</option>
+          {% endfor %}
+        </select>
+      </fieldset>
+
+      <fieldset>
+        <legend>Subtitles</legend>
+        <select name="subtitles">
+          <option value="">Any subtitles</option>
+          {% for language in languages %}
+            <option value="{{ language.slug }}" {% if active.subtitles == language.slug %}selected{% endif %}>{{ language.name }}</option>
+          {% endfor %}
+        </select>
+      </fieldset>
+
+      <button type="submit" class="btn-apply">Apply filters</button>
+      <a class="btn-clear" href="{% url 'catalog:list' %}">Reset</a>
+    </form>
+  </aside>
+
+  <section class="results">
+    <div class="results-bar">
+      <h1>{% if active.q %}Results for “{{ active.q }}”{% else %}My collection{% endif %}</h1>
+      <span class="count">{{ movies|length }} movie{{ movies|length|pluralize }}</span>
+      <form method="get" action="{% url 'catalog:list' %}" class="sort-form">
+        {% for key, value in request.GET.items %}{% if key != 'sort' %}
+          <input type="hidden" name="{{ key }}" value="{{ value }}">
+        {% endif %}{% endfor %}
+        <label for="sort">Sort:</label>
+        <select name="sort" id="sort" onchange="this.form.submit()">
+          <option value="title" {% if active.sort == 'title' %}selected{% endif %}>Title A–Z</option>
+          <option value="year" {% if active.sort == 'year' %}selected{% endif %}>Year ↑</option>
+          <option value="-year" {% if active.sort == '-year' %}selected{% endif %}>Year ↓</option>
+          <option value="-added" {% if active.sort == '-added' %}selected{% endif %}>Recently added</option>
+        </select>
+      </form>
+    </div>
+
+    {% if movies %}
+      <div class="grid">
+        {% for movie in movies %}
+          <a class="card" href="{{ movie.get_absolute_url }}">
+            <div class="poster">
+              {% if movie.poster %}
+                <img src="{{ movie.poster.url }}" alt="Poster of {{ movie.title }}">
+              {% elif movie.poster_url %}
+                <img src="{{ movie.poster_url }}" alt="Poster of {{ movie.title }}">
+              {% else %}
+                <div class="poster-placeholder"><span>{{ movie.title|slice:":2" }}</span></div>
+              {% endif %}
+              {% if movie.rating %}<span class="badge-rating">{{ movie.rating }}</span>{% endif %}
+            </div>
+            <div class="card-body">
+              <h3>{{ movie.title }}</h3>
+              <p class="meta">
+                {% if movie.year %}{{ movie.year }}{% endif %}
+                {% if movie.runtime %} · {{ movie.runtime }} min{% endif %}
+              </p>
+              <p class="genres">
+                {% for genre in movie.genres.all|slice:":3" %}
+                  <span class="chip">{{ genre.name }}</span>
+                {% endfor %}
+              </p>
+            </div>
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state">
+        <h2>No movie matches these filters.</h2>
+        <p>Try removing a filter, or add your DVDs in the <a href="{% url 'admin:index' %}">admin</a>
+        or with <code>python manage.py import_csv my_movies.csv</code>.</p>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

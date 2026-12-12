@@ -1,0 +1,30 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}My DVD Collection{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{% url 'catalog:list' %}">
+      <span class="brand-disc">◉</span> MyDVD<span class="brand-accent">s</span>
+    </a>
+    <form class="search-form" method="get" action="{% url 'catalog:list' %}">
+      <input type="search" name="q" placeholder="Search a title, director…" value="{{ active.q|default:'' }}">
+      <button type="submit">Search</button>
+    </form>
+    <nav class="header-nav">
+      <a href="{% url 'admin:index' %}">Admin</a>
+    </nav>
+  </header>
+  <main class="site-main">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    {{ movies_count|default:'' }}Local catalog of my DVD collection — no streaming, only shelves.
+  </footer>
+</body>
+</html>

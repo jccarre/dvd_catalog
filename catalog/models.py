@@ -1,0 +1,95 @@
+from django.db import models
+from django.urls import reverse
+
+
+class Genre(models.Model):
+    name = models.CharField(max_length=80, unique=True)
+    slug = models.SlugField(max_length=80, unique=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            from django.utils.text import slugify
+
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+
+
+class Language(models.Model):
+    name = models.CharField(max_length=80, unique=True)
+    slug = models.SlugField(max_length=80, unique=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            from django.utils.text import slugify
+
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+
+
+class Movie(models.Model):
+    class Rating(models.TextChoices):
+        G = "G", "G"
+        PG = "PG", "PG"
+        PG13 = "PG-13", "PG-13"
+        R = "R", "R"
+        NC17 = "NC-17", "NC-17"
+        TVMA = "TV-MA", "TV-MA"
+        UNRATED = "NR", "Not rated"
+
+    title = models.CharField(max_length=250)
+    original_title = models.CharField(max_length=250, blank=True)
+    year = models.PositiveIntegerField(null=True, blank=True)
+    rating = models.CharField(
+        max_length=8, choices=Rating.choices, blank=True, db_index=True
+    )
+    runtime = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Duration in minutes"
+    )
+    synopsis = models.TextField(blank=True)
+    director = models.CharField(max_length=250, blank=True)
+    genres = models.ManyToManyField(Genre, blank=True, related_name="movies")
+    languages = models.ManyToManyField(
+        Language, blank=True, related_name="spoken_in_movies"
+    )
+    subtitles = models.ManyToManyField(
+        Language, blank=True, related_name="subtitle_for_movies"
+    )
+    poster = models.ImageField(
+        upload_to="posters/", blank=True, help_text="Photo of the DVD cover"
+    )
+    poster_url = models.URLField(blank=True)
+    location = models.CharField(
+        max_length=120, blank=True, help_text="Where the disc is stored"
+    )
+    barcode = models.CharField(
+        max_length=40, blank=True, help_text="EAN/UPC printed on the case"
+    )
+    added_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["title", "year"]
+
+    def __str__(self):
+        if self.year:
+            return f"{self.title} ({self.year})"
+        return self.title
+
+    def get_absolute_url(self):
+        return reverse("catalog:detail", args=[self.pk])
+
+    @property
+    def display_poster(self):
+        return bool(self.poster or self.poster_url)

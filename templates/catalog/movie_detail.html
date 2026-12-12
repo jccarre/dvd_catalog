@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ movie.title }}{% endblock %}
+
+{% block content %}
+<article class="detail">
+  <div class="detail-poster">
+    {% if movie.poster %}
+      <img src="{{ movie.poster.url }}" alt="Poster of {{ movie.title }}">
+    {% elif movie.poster_url %}
+      <img src="{{ movie.poster_url }}" alt="Poster of {{ movie.title }}">
+    {% else %}
+      <div class="poster-placeholder large"><span>{{ movie.title|slice:":2" }}</span></div>
+    {% endif %}
+  </div>
+  <div class="detail-info">
+    <a class="back-link" href="{% url 'catalog:list' %}">← Back to collection</a>
+    <h1>{{ movie.title }}</h1>
+    {% if movie.original_title and movie.original_title != movie.title %}
+      <p class="original-title">{{ movie.original_title }}</p>
+    {% endif %}
+
+    <ul class="facts">
+      {% if movie.year %}<li><strong>Year:</strong> {{ movie.year }}</li>{% endif %}
+      {% if movie.rating %}<li><strong>Rating:</strong> {{ movie.rating }}</li>{% endif %}
+      {% if movie.runtime %}<li><strong>Runtime:</strong> {{ movie.runtime }} min</li>{% endif %}
+      {% if movie.director %}<li><strong>Director:</strong> {{ movie.director }}</li>{% endif %}
+      {% if movie.location %}<li><strong>Shelf:</strong> {{ movie.location }}</li>{% endif %}
+      {% if movie.barcode %}<li><strong>Barcode:</strong> {{ movie.barcode }}</li>{% endif %}
+    </ul>
+
+    {% if movie.genres.all %}
+      <p class="detail-chips">
+        {% for genre in movie.genres.all %}<span class="chip">{{ genre.name }}</span>{% endfor %}
+      </p>
+    {% endif %}
+
+    {% if movie.languages.all %}
+      <p><strong>Audio:</strong> {% for language in movie.languages.all %}{{ language.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+    {% if movie.subtitles.all %}
+      <p><strong>Subtitles:</strong> {% for language in movie.subtitles.all %}{{ language.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+
+    {% if movie.synopsis %}
+      <h2>Synopsis</h2>
+      <p class="synopsis">{{ movie.synopsis }}</p>
+    {% endif %}
+  </div>
+</article>
+{% endblock %}
