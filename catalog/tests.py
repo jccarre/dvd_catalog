@@ -263,9 +263,15 @@ class MultiPassOcrTests(TestCase):
                 ["Mad Max Fury Road"],
             ]
         )
-        self.assertEqual(merged[:2], ["Mad Max", "Fury Road"])
-        self.assertIn("Mad Max Fury Road", merged)
-        self.assertEqual(len(merged), 4)
+        self.assertEqual(
+            merged, ["Mad Max Fury Road", "Warner Bros", "Fury Road", "Mad Max"]
+        )
+
+    def test_merge_candidates_ranks_multi_word_first(self):
+        from catalog.management.commands.import_photos import merge_candidates
+
+        merged = merge_candidates([["Caw", "The Woodsman 2004"]])
+        self.assertEqual(merged[0], "The Woodsman 2004")
 
     def test_merge_candidates_cap_at_five(self):
         from catalog.management.commands.import_photos import merge_candidates
@@ -287,8 +293,10 @@ class MultiPassOcrTests(TestCase):
             path = Path(tmp) / "cover.jpg"
             image.save(path)
             variants = preprocess_image(path)
-        self.assertEqual(len(variants), 2)
+        self.assertEqual(len(variants), 4)
         self.assertGreaterEqual(variants[0].width, 1000)
+        self.assertEqual(variants[2].size, (variants[0].height, variants[0].width))
+        self.assertEqual(variants[3].size, (variants[0].height, variants[0].width))
 
 
 class BarcodeTests(TestCase):
@@ -565,3 +573,73 @@ class BarcodeOcrFallbackTests(TestCase):
 
         movie = Movie.objects.get(title="Test Movie")
         self.assertEqual(movie.barcode, "3333297867719")
+
+
+class LoggingRegressionTests(TestCase):
+    def test_save_movie_survives_poster_download_failure(self):
+        import io
+        import sys
+        from unittest.mock import patch
+
+        from django.core.management.base import OutputWrapper
+
+        from catalog import imports as imports_module
+        from catalog.imports import CommandLogger
+        from catalog.models import Movie
+
+        data = {
+            "title": "Poster Fail Film",
+            "year": 2001,
+            "rating": "PG",
+            "runtime": 90,
+            "director": "Dir",
+            "synopsis": "Plot",
+            "genres": ["Drama"],
+            "languages": ["French"],
+            "poster_url": "https://example.com/p.jpg",
+        }
+        with patch.object(
+            imports_module, "download_poster", side_effect=RuntimeError("boom")
+        ):
+            movie, created = imports_module.save_movie(
+                data, download=True, log=CommandLogger(OutputWrapper(io.StringIO()))
+            )
+        self.assertTrue(created)
+        self.assertEqual(Movie.objects.get(title="Poster Fail Film").rating, "PG")
+        del sys
+
+    def test_command_logger_with_plain_stdout(self):
+        import io
+
+        from catalog.imports import CommandLogger
+
+        log = CommandLogger(io.StringIO())
+        log.write("plain")
+        log.warning("warn")
+        log.error("err")
+
+    def test_auto_accept_skips_risky_short_candidates(self):
+        from catalog.imports import search_candidates
+
+        queried = []
+
+        class FakeProvider:
+            def search(self, title, year=None, timeout=15):
+                queried.append(title)
+                return {
+                    "title": title.title(),
+                    "year": 2020,
+                    "rating": "NR",
+                    "runtime": None,
+                    "director": "",
+                    "synopsis": "",
+                    "genres": ["Horror"],
+                    "languages": ["English"],
+                    "poster_url": "",
+                }
+
+        found = search_candidates(
+            FakeProvider(), ["Caw", "The Woodsman"], auto_accept=True
+        )
+        self.assertNotIn("Caw", queried)
+        self.assertEqual(found["title"], "The Woodsman")

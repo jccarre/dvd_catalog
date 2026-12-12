@@ -17,7 +17,7 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from catalog.imports import attach_trailer, save_movie, search_candidates
+from catalog.imports import CommandLogger, attach_trailer, save_movie, search_candidates
 from catalog.metadata import OmdbProvider, TmdbProvider
 from catalog.models import Movie
 
@@ -57,12 +57,18 @@ def extract_candidates(ocr_text):
     return candidates[:5]
 
 
+def candidate_score(candidate):
+    words = [word for word in re.split(r"\s+", candidate) if word]
+    return (min(len(words), 2), len(candidate))
+
+
 def merge_candidates(candidate_lists):
     merged = []
     for candidates in candidate_lists:
         for candidate in candidates:
             if candidate not in merged:
                 merged.append(candidate)
+    merged.sort(key=candidate_score, reverse=True)
     return merged[:5]
 
 
@@ -79,6 +85,8 @@ def preprocess_image(path):
     top = gray.crop((0, 0, gray.width, max(gray.height // 3, 1)))
     if top.height > 20:
         variants.append(top)
+    variants.append(gray.rotate(90, expand=True))
+    variants.append(gray.rotate(-90, expand=True))
     return variants
 
 
@@ -182,7 +190,7 @@ class Command(BaseCommand):
                 continue
 
             if tmdb:
-                attach_trailer(movie_data, tmdb, log=self.stdout)
+                attach_trailer(movie_data, tmdb, log=CommandLogger(self.stdout))
 
             if options["dry_run"]:
                 self.stdout.write(self.style.WARNING("Dry run: nothing saved."))
@@ -190,7 +198,7 @@ class Command(BaseCommand):
                 continue
 
             _, was_created = save_movie(
-                movie_data, download=not options["no_poster"], log=self.stdout
+                movie_data, download=not options["no_poster"], log=CommandLogger(self.stdout)
             )
             if was_created:
                 created += 1
@@ -221,5 +229,5 @@ class Command(BaseCommand):
 
         self.stdout.write(f"Candidates: {candidates}")
         return search_candidates(
-            provider, candidates, auto_accept=options["yes"], log=self.stdout
+            provider, candidates, auto_accept=options["yes"], log=CommandLogger(self.stdout)
         )

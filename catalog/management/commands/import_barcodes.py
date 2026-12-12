@@ -20,7 +20,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 
 from catalog.barcodes import decode_barcodes
-from catalog.imports import attach_trailer, save_movie, search_candidates
+from catalog.imports import CommandLogger, attach_trailer, save_movie, search_candidates
 from catalog.metadata import OmdbProvider, TmdbProvider, UpcItemDbProvider
 from catalog.models import Movie
 
@@ -134,7 +134,7 @@ class Command(BaseCommand):
                 continue
 
             if tmdb:
-                attach_trailer(found, tmdb, log=self.stdout)
+                attach_trailer(found, tmdb, log=CommandLogger(self.stdout))
 
             if options["dry_run"]:
                 self.stdout.write(self.style.WARNING("Dry run: nothing saved."))
@@ -145,7 +145,7 @@ class Command(BaseCommand):
                 found,
                 download=not options["no_poster"],
                 barcode=code,
-                log=self.stdout,
+                log=CommandLogger(self.stdout),
             )
             if was_created:
                 created += 1
@@ -217,5 +217,5 @@ class Command(BaseCommand):
             return None
 
         return search_candidates(
-            omdb, candidates, auto_accept=options["yes"], log=self.stdout
+            omdb, candidates, auto_accept=options["yes"], log=CommandLogger(self.stdout)
         )

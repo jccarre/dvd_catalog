@@ -5,6 +5,25 @@ from django.core.files.base import ContentFile
 from catalog.models import Genre, Language, Movie
 
 
+class CommandLogger:
+    """Adapter so helper functions can log styled output through
+    a command's ``self.stdout`` (or anything with .write)."""
+
+    def __init__(self, stdout):
+        self.stdout = stdout
+
+    def write(self, message):
+        self.stdout.write(message)
+
+    def warning(self, message):
+        style = getattr(self.stdout, "style", None)
+        self.stdout.write(style.WARNING(message) if style else message)
+
+    def error(self, message):
+        style = getattr(self.stdout, "style", None)
+        self.stdout.write(style.ERROR(message) if style else message)
+
+
 def download_poster(url, timeout=20):
     import urllib.request
 
@@ -27,6 +46,13 @@ def confirm(found):
 def search_candidates(provider, candidates, auto_accept=False, log=None):
     """Query the provider with each candidate until a match is accepted."""
     for candidate in candidates:
+        if len(candidate) < 4 and len(candidates) > 1 and auto_accept:
+            if log:
+                log.warning(
+                    f"Skipping risky short candidate {candidate!r} in --yes mode."
+                )
+            continue
+
         try:
             found = provider.search(candidate)
         except RuntimeError as exc:
