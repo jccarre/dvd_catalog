@@ -127,6 +127,12 @@ You can also set or edit `trailer_url` manually in the admin or via the CSV
 column of the same name. Without a TMDB key, only the manual/search-link
 paths are available.
 
+Note: YouTube error 153 ("configuration du lecteur") means the uploader of
+that particular video disallowed embedding (or a browser extension blocks
+it). The page detects this automatically and replaces the player with a
+clickable video thumbnail; pasting a different trailer URL usually fixes it
+permanently.
+
 Tips:
 - Photograph the back covers straight-on with the barcode sharp and unglare-y;
   zxing-cpp handles moderate angles and low light well.

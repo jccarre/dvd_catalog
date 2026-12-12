@@ -100,13 +100,16 @@ class Movie(models.Model):
         return bool(self.poster or self.poster_url)
 
     @property
-    def youtube_embed_url(self):
+    def youtube_video_id(self):
         if not self.trailer_url:
             return None
         match = re.search(r"(?:youtu\.be/|[?&]v=|/embed/)([\w-]{11})", self.trailer_url)
-        if not match:
-            return None
-        return f"https://www.youtube.com/embed/{match.group(1)}"
+        return match.group(1) if match else None
+
+    @property
+    def youtube_embed_url(self):
+        video_id = self.youtube_video_id
+        return f"https://www.youtube.com/embed/{video_id}" if video_id else None
 
     @property
     def youtube_search_url(self):

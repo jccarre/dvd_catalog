@@ -46,13 +46,39 @@
       <p class="synopsis">{{ movie.synopsis }}</p>
     {% endif %}
 
-    {% if movie.youtube_embed_url %}
+    {% if movie.youtube_video_id %}
       <h2>Trailer</h2>
       <div class="trailer">
-        <iframe src="{{ movie.youtube_embed_url }}" title="Trailer of {{ movie.title }}"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope"
-                allowfullscreen></iframe>
+        <div id="yt-player" data-video-id="{{ movie.youtube_video_id }}"></div>
       </div>
+      <script>
+        (function () {
+          var videoId = "{{ movie.youtube_video_id }}";
+          var watchUrl = "https://www.youtube.com/watch?v=" + videoId;
+          var tag = document.createElement("script");
+          tag.src = "https://www.youtube.com/iframe_api";
+          document.head.appendChild(tag);
+          window.onYouTubeIframeAPIReady = window.onYouTubeIframeAPIReady || function () {};
+          var previous = window.onYouTubeIframeAPIReady;
+          window.onYouTubeIframeAPIReady = function () {
+            previous();
+            new YT.Player("yt-player", {
+              videoId: videoId,
+              playerVars: { rel: 0 },
+              events: {
+                onError: function (event) {
+                  if ([101, 150, 153].indexOf(event.data) === -1) return;
+                  var container = document.getElementById("yt-player").parentElement;
+                  container.innerHTML =
+                    '<a class="trailer-thumb" href="' + watchUrl + '" target="_blank" rel="noopener">' +
+                    '<img src="https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg" alt="Trailer">' +
+                    '<span>▶ Watch the trailer on YouTube</span></a>';
+                }
+              }
+            });
+          };
+        })();
+      </script>
     {% else %}
       <p class="trailer-fallback">
         <a href="{{ movie.youtube_search_url }}" target="_blank" rel="noopener">▶ Search the trailer on YouTube</a>

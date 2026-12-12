@@ -483,7 +483,15 @@ class TrailerTests(TestCase):
         movie.trailer_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
         movie.save()
         response = self.client.get(movie.get_absolute_url())
-        self.assertContains(response, "https://www.youtube.com/embed/dQw4w9WgXcQ")
+        self.assertContains(response, 'data-video-id="dQw4w9WgXcQ"')
+        self.assertContains(response, "iframe_api")
+
+    def test_youtube_video_id(self):
+        movie = make_movie(title="Id Film", year=2001)
+        movie.trailer_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        self.assertEqual(movie.youtube_video_id, "dQw4w9WgXcQ")
+        movie.trailer_url = "https://vimeo.com/12345"
+        self.assertIsNone(movie.youtube_video_id)
 
     def test_detail_falls_back_to_search_link(self):
         movie = make_movie(title="No Trailer Film", year=2001)
