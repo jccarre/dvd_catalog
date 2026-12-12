@@ -1,0 +1,81 @@
+"""Online metadata providers used by the import commands.
+
+Currently implemented: OMDb (https://www.omdbapi.com, IMDb data, free API key).
+The provider takes an injectable ``fetcher`` so tests can run without network.
+"""
+
+import json
+import re
+import urllib.parse
+import urllib.request
+
+RATING_MAP = {
+    "G": "G",
+    "PG": "PG",
+    "PG-13": "PG-13",
+    "R": "R",
+    "NC-17": "NC-17",
+    "TV-MA": "TV-MA",
+    "UNRATED": "NR",
+    "N/A": "NR",
+}
+
+
+def map_rating(value):
+    value = (value or "").strip().upper()
+    return RATING_MAP.get(value, "NR")
+
+
+def parse_runtime(value):
+    match = re.search(r"\d+", value or "")
+    return int(match.group()) if match else None
+
+
+def split_csv(value):
+    return [part.strip() for part in (value or "").split(",") if part.strip()]
+
+
+class OmdbProvider:
+    name = "omdb"
+    base_url = "https://www.omdbapi.com/"
+
+    def __init__(self, api_key, fetcher=None):
+        self.api_key = api_key
+        self.fetcher = fetcher or self._default_fetcher
+
+    @staticmethod
+    def _default_fetcher(url, timeout):
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return response.read()
+
+    def search(self, title, year=None, timeout=15):
+        params = {"apikey": self.api_key, "t": title, "type": "movie"}
+        if year:
+            params["y"] = str(year)
+        url = self.base_url + "?" + urllib.parse.urlencode(params)
+        try:
+            raw = self.fetcher(url, timeout)
+        except Exception as exc:
+            raise RuntimeError(f"OMDb request failed for {title!r}: {exc}") from exc
+        data = json.loads(raw.decode("utf-8"))
+        if data.get("Response") != "True":
+            return None
+        return self.normalize(data)
+
+    @staticmethod
+    def normalize(data):
+        year = None
+        match = re.match(r"(\d{4})", str(data.get("Year", "")))
+        if match:
+            year = int(match.group(1))
+        return {
+            "title": data.get("Title", "").strip(),
+            "year": year,
+            "rating": map_rating(data.get("Rated")),
+            "runtime": parse_runtime(data.get("Runtime")),
+            "director": data.get("Director", "").strip(),
+            "synopsis": data.get("Plot", "").strip(),
+            "genres": split_csv(data.get("Genre")),
+            "languages": split_csv(data.get("Language")),
+            "poster_url": data.get("Poster", "").strip(),
+        }

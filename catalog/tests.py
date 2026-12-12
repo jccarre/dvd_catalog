@@ -71,3 +71,182 @@ class MovieDetailModelTests(TestCase):
         self.assertContains(response, "Detail Film")
         self.assertContains(response, "1999")
         self.assertContains(response, "Sci-Fi")
+
+
+class MetadataParsingTests(TestCase):
+    def test_map_rating(self):
+        from catalog.metadata import map_rating
+
+        self.assertEqual(map_rating("PG-13"), "PG-13")
+        self.assertEqual(map_rating("tv-ma"), "TV-MA")
+        self.assertEqual(map_rating("N/A"), "NR")
+        self.assertEqual(map_rating("Approved"), "NR")
+        self.assertEqual(map_rating(""), "NR")
+
+    def test_parse_runtime(self):
+        from catalog.metadata import parse_runtime
+
+        self.assertEqual(parse_runtime("136 min"), 136)
+        self.assertIsNone(parse_runtime("N/A"))
+        self.assertIsNone(parse_runtime(""))
+
+    def test_normalize_omdb(self):
+        from catalog.metadata import OmdbProvider
+
+        data = OmdbProvider.normalize(
+            {
+                "Title": "Mad Max: Fury Road",
+                "Year": "2015",
+                "Rated": "R",
+                "Runtime": "120 min",
+                "Director": "George Miller",
+                "Plot": "A chase movie.",
+                "Genre": "Action, Adventure, Sci-Fi",
+                "Language": "English, French",
+                "Poster": "https://example.com/poster.jpg",
+                "Response": "True",
+            }
+        )
+        self.assertEqual(data["title"], "Mad Max: Fury Road")
+        self.assertEqual(data["year"], 2015)
+        self.assertEqual(data["rating"], "R")
+        self.assertEqual(data["runtime"], 120)
+        self.assertEqual(data["genres"], ["Action", "Adventure", "Sci-Fi"])
+        self.assertEqual(data["languages"], ["English", "French"])
+
+    def test_provider_search_builds_url_and_parses(self):
+        from catalog.metadata import OmdbProvider
+
+        captured = {}
+
+        def fake_fetcher(url, timeout):
+            captured["url"] = url
+            return (
+                b'{"Response":"True","Title":"Spirited Away","Year":"2001",'
+                b'"Rated":"PG","Runtime":"125 min","Genre":"Animation, Fantasy",'
+                b'"Language":"Japanese","Director":"Hayao Miyazaki","Plot":"Chihiro.",'
+                b'"Poster":"https://example.com/p.jpg"}'
+            )
+
+        provider = OmdbProvider("testkey", fetcher=fake_fetcher)
+        result = provider.search("Spirited Away", year=2001)
+        self.assertIn("apikey=testkey", captured["url"])
+        self.assertIn("y=2001", captured["url"])
+        self.assertIn("type=movie", captured["url"])
+        self.assertEqual(result["title"], "Spirited Away")
+        self.assertEqual(result["languages"], ["Japanese"])
+
+    def test_provider_search_no_match(self):
+        from catalog.metadata import OmdbProvider
+
+        provider = OmdbProvider("testkey", fetcher=lambda url, timeout: b'{"Response":"False"}')
+        self.assertIsNone(provider.search("Unknown Movie"))
+
+
+class CandidateExtractionTests(TestCase):
+    def test_extract_candidates_filters_noise(self):
+        from catalog.management.commands.import_photos import extract_candidates
+
+        ocr_text = "\n".join(
+            [
+                "",
+                "MAD MAX FURY ROAD",
+                "DVD VIDEO",
+                "2-DISC SPECIAL EDITION",
+                "WIDESCREEN 2.40:1",
+                "",
+            ]
+        )
+        candidates = extract_candidates(ocr_text)
+        self.assertIn("MAD MAX FURY ROAD", candidates)
+        self.assertFalse(any("DVD" in c.upper() for c in candidates))
+        self.assertFalse(any("EDITION" in c.upper() for c in candidates))
+
+    def test_title_from_filename_with_year(self):
+        from pathlib import Path
+
+        from catalog.management.commands.import_photos import title_from_filename
+
+        title, year = title_from_filename(Path("/photos/mad_max_fury_road_2015.jpg"))
+        self.assertEqual((title, year), ("mad max fury road", 2015))
+
+    def test_title_from_filename_plain(self):
+        from pathlib import Path
+
+        from catalog.management.commands.import_photos import title_from_filename
+
+        title, year = title_from_filename(Path("/photos/01_Amelie.jpg"))
+        self.assertEqual((title, year), ("Amelie", None))
+
+
+class ImportPhotosCommandTests(TestCase):
+    def _fake_provider_response(self):
+        return (
+            b'{"Response":"True","Title":"Test Movie","Year":"2001","Rated":"PG",'
+            b'"Runtime":"100 min","Genre":"Drama","Language":"French",'
+            b'"Director":"Someone","Plot":"A plot.","Poster":""}'
+        )
+
+    def test_import_from_filename_without_ocr(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_photos as import_photos_module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        def fake_fetcher(url, timeout):
+            return self._fake_provider_response()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "test_movie_2001.jpg").touch()
+
+            with patch.object(
+                import_photos_module,
+                "OmdbProvider",
+                lambda api_key: OmdbProvider(api_key, fetcher=fake_fetcher),
+            ):
+                call_command(
+                    "import_photos", tmp, api_key="testkey", yes=True, no_poster=True
+                )
+
+        movie = Movie.objects.get(title="Test Movie")
+        self.assertEqual(movie.year, 2001)
+        self.assertEqual(movie.rating, "PG")
+        self.assertEqual(movie.genres.first().name, "Drama")
+        self.assertEqual(movie.languages.first().name, "French")
+
+    def test_dry_run_saves_nothing(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_photos as import_photos_module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        def fake_fetcher(url, timeout):
+            return self._fake_provider_response()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "test_movie_2001.jpg").touch()
+
+            with patch.object(
+                import_photos_module,
+                "OmdbProvider",
+                lambda api_key: OmdbProvider(api_key, fetcher=fake_fetcher),
+            ):
+                call_command(
+                    "import_photos",
+                    tmp,
+                    api_key="testkey",
+                    yes=True,
+                    no_poster=True,
+                    dry_run=True,
+                )
+        self.assertEqual(Movie.objects.count(), 0)

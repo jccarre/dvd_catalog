@@ -40,11 +40,30 @@ Three ways, all feeding the same database:
    separator, e.g. `Action|Thriller`. See `data/example_import.csv`.
    `rating` is one of `G, PG, PG-13, R, NC-17, TV-MA, NR`.
 
-3. **Photo-based import (planned)** — `python manage.py import_photos <dir>`
-   is the placeholder for the future pipeline: OCR/vision on DVD cover photos
-   → title extraction → online-database lookup → movie creation. The data
-   model already stores everything such a lookup would produce (including
-   `barcode` for EAN/UPC matching, and a `poster` image field).
+3. **Photo-based import** — photograph each DVD cover, put the photos in a
+   folder, then run:
+
+   ```bash
+   export OMDB_API_KEY="your-free-key"   # get one at https://www.omdbapi.com/apikey.aspx
+   python manage.py import_photos ~/Pictures/dvd_covers --yes
+   ```
+
+   For every photo the command will:
+   1. Extract candidate titles with OCR (Tesseract), falling back to the file
+      name (e.g. `mad_max_fury_road_2015.jpg`) when Tesseract is unavailable;
+   2. Query OMDb (IMDb data) with each candidate until a movie matches;
+   3. Show the match and create the entry — genres, rating, languages,
+      synopsis are filled in and the cover image is downloaded automatically.
+
+   Useful flags: `--dry-run` (no save), `--yes` (accept first match without
+   asking), `--no-poster`, `--api-key ...`. Without `--yes` it asks before
+   saving each match. Adding the year to the file name strongly improves
+   matching, especially for remakes.
+
+   OCR needs the Tesseract binary: `apt install tesseract-ocr` (Debian/Ubuntu),
+   `brew install tesseract` (macOS), or the UB Mannheim installer (Windows).
+   Tip: shoot the covers straight-on, in good light, with the title filling
+   most of the frame.
 
 ## Project layout
 
@@ -60,4 +79,7 @@ data/            Sample CSV for import_csv
 
 - SQLite database at `db.sqlite3`; uploaded posters go to `media/posters/`.
 - `seed_demo` only inserts movies that don't exist yet, so it is safe to re-run.
-- Tests: `python manage.py test` (filters, search, detail page).
+- Tests: `python manage.py test` (filters, search, detail page, CSV and photo
+  import — the OMDb client is mocked, no network needed).
+- To swap OMDb for another provider later, implement the same
+  `search(title, year)` interface as `catalog.metadata.OmdbProvider`.
