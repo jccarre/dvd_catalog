@@ -250,3 +250,42 @@ class ImportPhotosCommandTests(TestCase):
                     dry_run=True,
                 )
         self.assertEqual(Movie.objects.count(), 0)
+
+
+class MultiPassOcrTests(TestCase):
+    def test_merge_candidates_dedupes_and_caps(self):
+        from catalog.management.commands.import_photos import merge_candidates
+
+        merged = merge_candidates(
+            [
+                ["Mad Max", "Fury Road"],
+                ["Fury Road", "Warner Bros"],
+                ["Mad Max Fury Road"],
+            ]
+        )
+        self.assertEqual(merged[:2], ["Mad Max", "Fury Road"])
+        self.assertIn("Mad Max Fury Road", merged)
+        self.assertEqual(len(merged), 4)
+
+    def test_merge_candidates_cap_at_five(self):
+        from catalog.management.commands.import_photos import merge_candidates
+
+        merged = merge_candidates([["a", "b", "c"], ["d", "e", "f"]])
+        self.assertEqual(len(merged), 5)
+
+    def test_preprocess_image_returns_variants(self):
+        import io
+        import tempfile
+        from pathlib import Path
+
+        from PIL import Image
+
+        from catalog.management.commands.import_photos import preprocess_image
+
+        image = Image.new("RGB", (500, 750), color=(30, 30, 60))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cover.jpg"
+            image.save(path)
+            variants = preprocess_image(path)
+        self.assertEqual(len(variants), 2)
+        self.assertGreaterEqual(variants[0].width, 1000)

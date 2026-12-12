@@ -56,6 +56,46 @@ def extract_candidates(ocr_text):
     return candidates[:5]
 
 
+def merge_candidates(candidate_lists):
+    merged = []
+    for candidates in candidate_lists:
+        for candidate in candidates:
+            if candidate not in merged:
+                merged.append(candidate)
+    return merged[:5]
+
+
+def preprocess_image(path):
+    from PIL import Image, ImageOps
+
+    image = Image.open(path)
+    variants = []
+    gray = ImageOps.autocontrast(ImageOps.grayscale(image.convert("RGB")))
+    if gray.width < 1000:
+        scale = 1000 // gray.width + 1
+        gray = gray.resize((gray.width * scale, gray.height * scale))
+    variants.append(gray)
+    top = gray.crop((0, 0, gray.width, max(gray.height // 3, 1)))
+    if top.height > 20:
+        variants.append(top)
+    return variants
+
+
+def ocr_candidates(path):
+    import pytesseract
+
+    candidate_lists = []
+    for variant in preprocess_image(path):
+        for psm in (3, 6, 11):
+            try:
+                text = pytesseract.image_to_string(variant, config=f"--psm {psm}")
+            except Exception:
+                continue
+            if text.strip():
+                candidate_lists.append(extract_candidates(text))
+    return merge_candidates(candidate_lists)
+
+
 def title_from_filename(path):
     stem = Path(path).stem
     stem = re.sub(r"^\d+[\s_-]+", "", stem)
@@ -169,14 +209,7 @@ class Command(BaseCommand):
         )
 
     def identify(self, photo, provider, use_ocr, options):
-        if use_ocr:
-            import pytesseract
-            from PIL import Image
-
-            text = pytesseract.image_to_string(Image.open(photo))
-            candidates = extract_candidates(text)
-        else:
-            candidates = []
+        candidates = ocr_candidates(photo) if use_ocr else []
 
         name_title, name_year = title_from_filename(photo)
         if name_title and name_title not in candidates:

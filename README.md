@@ -65,6 +65,11 @@ Three ways, all feeding the same database:
    Tip: shoot the covers straight-on, in good light, with the title filling
    most of the frame.
 
+   Stylized title fonts are OCR's weak spot: the command already runs several
+   passes (full cover, contrast-enhanced, upscaled, top-third crop, sparse
+   text mode) and merges the candidates, but very graphical logos may still
+   be missed — the file-name fallback (`title_year.jpg`) then saves the day.
+
 ## Project layout
 
 ```
