@@ -123,7 +123,11 @@ class Command(BaseCommand):
                 continue
             if product is None:
                 self.stdout.write(
-                    self.style.ERROR("EAN not found in UPCitemdb — skipped.")
+                    self.style.ERROR(
+                        "EAN not found in UPCitemdb — skipped. Fallbacks: try "
+                        "import_photos (title OCR), add the movie manually in the "
+                        "admin, or use the CSV import."
+                    )
                 )
                 failed += 1
                 continue

@@ -1,6 +1,6 @@
 """Barcode decoding for DVD back covers (EAN-13 / UPC-A)."""
 
-ACCEPTED_FORMATS = {"EAN_13", "UPC_A"}
+ACCEPTED_FORMATS = {"EAN13", "UPCA", "EAN8", "UPCE"}
 
 
 def valid_codes(results):

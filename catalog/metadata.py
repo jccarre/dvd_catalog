@@ -122,8 +122,32 @@ PRODUCT_NOISE = re.compile(
 
 
 def clean_product_title(raw):
-    title = PAREN_SEGMENT.sub(" ", raw or "")
+    title = cut_reseller_junk(raw)
+    title = PAREN_SEGMENT.sub(" ", title)
     title = PRODUCT_NOISE.sub(" ", title)
     title = re.sub(r"\s*[-–—|]\s*(?:$|^)", " ", title)
     title = re.sub(r"\s+", " ", title).strip(" -–—|,:")
     return title
+
+
+RESELLER_JUNK_MARKERS = (
+    "value guaranteed",
+    "ebay",
+    "biggest seller",
+    "fast dispatch",
+    "same day dispatch",
+    "free postage",
+    "free shipping",
+    "trusted seller",
+    "disc only",
+)
+
+
+def cut_reseller_junk(raw):
+    lowered = (raw or "").lower()
+    cut = len(lowered)
+    for marker in RESELLER_JUNK_MARKERS:
+        index = lowered.find(marker)
+        if 0 < index < cut:
+            cut = index
+    return (raw or "")[:cut]

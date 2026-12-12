@@ -296,13 +296,15 @@ class BarcodeTests(TestCase):
         from catalog.barcodes import valid_codes
 
         results = [
-            ("3606316274217", "EAN_13"),
-            ("3606316274217", "EAN_13"),
-            ("3606316274", "EAN_8"),
-            ("QR-CONTENT", "QR_CODE"),
-            ("00732195", "UPC_A"),
+            ("3606316274217", "EAN13"),
+            ("3606316274217", "EAN13"),
+            ("3606316274", "EAN8"),
+            ("QR-CONTENT", "QRCode"),
+            ("00732195", "UPCA"),
         ]
-        self.assertEqual(valid_codes(results), ["3606316274217", "00732195"])
+        self.assertEqual(
+            valid_codes(results), ["3606316274217", "3606316274", "00732195"]
+        )
 
 
 class ProductTitleTests(TestCase):
@@ -420,3 +422,35 @@ class ImportBarcodesCommandTests(TestCase):
                 dry_run=True,
             )
         self.assertEqual(Movie.objects.count(), 0)
+
+
+class BarcodeDecodingTests(TestCase):
+    def test_decode_generated_ean13(self):
+        import tempfile
+        from pathlib import Path
+
+        import zxingcpp
+
+        from catalog.barcodes import decode_barcodes
+
+        image = zxingcpp.write_barcode(zxingcpp.BarcodeFormat.EAN13, "5053083049218")
+        width, height = image.shape[1], image.shape[0]
+        from PIL import Image as PILImage
+
+        pil_image = PILImage.frombytes("L", (width, height), bytes(image))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ean13.png"
+            pil_image.save(path)
+            self.assertEqual(decode_barcodes(path), ["5053083049218"])
+
+
+class ResellerJunkTests(TestCase):
+    def test_cut_reseller_junk(self):
+        from catalog.metadata import cut_reseller_junk
+
+        self.assertEqual(
+            cut_reseller_junk("Ex Machina Dvd Value Guaranteed From Ebay's Biggest Seller"),
+            "Ex Machina Dvd ",
+        )
+        self.assertEqual(cut_reseller_junk("Clean Title (DVD)"), "Clean Title (DVD)")
+        self.assertEqual(cut_reseller_junk(""), "")
