@@ -1,3 +1,5 @@
+import re
+
 from django.db import models
 from django.urls import reverse
 
@@ -70,6 +72,9 @@ class Movie(models.Model):
         upload_to="posters/", blank=True, help_text="Photo of the DVD cover"
     )
     poster_url = models.URLField(blank=True)
+    trailer_url = models.URLField(
+        blank=True, help_text="YouTube URL of the trailer"
+    )
     location = models.CharField(
         max_length=120, blank=True, help_text="Where the disc is stored"
     )
@@ -93,3 +98,19 @@ class Movie(models.Model):
     @property
     def display_poster(self):
         return bool(self.poster or self.poster_url)
+
+    @property
+    def youtube_embed_url(self):
+        if not self.trailer_url:
+            return None
+        match = re.search(r"(?:youtu\.be/|[?&]v=|/embed/)([\w-]{11})", self.trailer_url)
+        if not match:
+            return None
+        return f"https://www.youtube.com/embed/{match.group(1)}"
+
+    @property
+    def youtube_search_url(self):
+        from urllib.parse import quote
+
+        query = quote(f"{self.title} {self.year or ''} bande annonce official trailer")
+        return f"https://www.youtube.com/results?search_query={query}"

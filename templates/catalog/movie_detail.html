@@ -45,6 +45,19 @@
       <h2>Synopsis</h2>
       <p class="synopsis">{{ movie.synopsis }}</p>
     {% endif %}
+
+    {% if movie.youtube_embed_url %}
+      <h2>Trailer</h2>
+      <div class="trailer">
+        <iframe src="{{ movie.youtube_embed_url }}" title="Trailer of {{ movie.title }}"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope"
+                allowfullscreen></iframe>
+      </div>
+    {% else %}
+      <p class="trailer-fallback">
+        <a href="{{ movie.youtube_search_url }}" target="_blank" rel="noopener">▶ Search the trailer on YouTube</a>
+      </p>
+    {% endif %}
   </div>
 </article>
 {% endblock %}

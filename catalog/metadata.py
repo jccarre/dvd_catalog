@@ -151,3 +151,43 @@ def cut_reseller_junk(raw):
         if 0 < index < cut:
             cut = index
     return (raw or "")[:cut]
+
+
+class TmdbProvider:
+    """Trailer lookup via TMDB (https://www.themoviedb.org, free API key)."""
+
+    name = "tmdb"
+    base_url = "https://api.themoviedb.org/3"
+
+    def __init__(self, api_key, fetcher=None, language="fr-FR"):
+        self.api_key = api_key
+        self.language = language
+        self.fetcher = fetcher or OmdbProvider._default_fetcher
+
+    def _get(self, path, params, timeout=15):
+        params = dict(params, api_key=self.api_key)
+        url = self.base_url + path + "?" + urllib.parse.urlencode(params)
+        raw = self.fetcher(url, timeout)
+        return json.loads(raw.decode("utf-8"))
+
+    def trailer(self, title, year=None):
+        params = {"query": title}
+        if year:
+            params["year"] = str(year)
+        data = self._get("/search/movie", params)
+        results = data.get("results") or []
+        if not results:
+            return None
+        movie_id = results[0]["id"]
+
+        for language in (self.language, "en-US"):
+            data = self._get(f"/movie/{movie_id}/videos", {"language": language})
+            videos = [v for v in (data.get("results") or []) if v.get("site") == "YouTube"]
+            trailers = [
+                v for v in videos
+                if v.get("type") == "Trailer" or "trailer" in v.get("name", "").lower()
+            ]
+            for pool in (trailers, videos):
+                if pool:
+                    return "https://www.youtube.com/watch?v=" + pool[0]["key"]
+        return None

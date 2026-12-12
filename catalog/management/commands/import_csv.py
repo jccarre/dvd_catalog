@@ -16,6 +16,7 @@ COLUMNS = {
     "subtitles": "optional, separated by |",
     "synopsis": "optional",
     "poster_url": "optional",
+    "trailer_url": "optional, YouTube URL of the trailer",
     "location": "optional",
     "barcode": "optional",
 }
@@ -77,6 +78,7 @@ class Command(BaseCommand):
                         "director": (row.get("director") or "").strip(),
                         "synopsis": (row.get("synopsis") or "").strip(),
                         "poster_url": (row.get("poster_url") or "").strip(),
+                        "trailer_url": (row.get("trailer_url") or "").strip(),
                         "location": (row.get("location") or "").strip(),
                         "barcode": (row.get("barcode") or "").strip(),
                     }

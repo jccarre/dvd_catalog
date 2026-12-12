@@ -86,9 +86,35 @@ python manage.py import_barcodes --codes 3606316274217 5051889530965 --yes
 
 Per code it: decodes the EAN (zxing-cpp, pure pip install, no system
 dependency) → looks it up on UPCitemdb (free, no key, 100 lookups/day) to get
-the product title → cleans it (strips "(DVD)", "Édition Collector"… ) → asks
-OMDb for the full metadata → saves the movie with the barcode stored.
-Same flags as import_photos: `--dry-run`, `--no-poster`, `--api-key`, `--yes`.
+the product title → cleans it (strips "(DVD)", "Édition Collector", reseller
+phrases…) → asks OMDb for the full metadata → saves the movie with the barcode
+stored. Same flags as import_photos: `--dry-run`, `--no-poster`, `--api-key`,
+`--yes`.
+
+### Why some EANs give no result
+
+There is no public central EAN registry: GS1 only records who owns a number,
+not the product. UPCitemdb aggregates reseller listings (mostly US/UK), so
+French-market EANs (`33…`, `36…` prefixes) are often missing. When that
+happens the command automatically falls back to reading the title from the
+same photo (OCR) — so shoot back covers with **both the barcode and the
+printed title in frame**. Paid databases (Barcodelookup, Go-UPC) have wider
+coverage if you ever need it.
+
+## Trailers
+
+The movie detail page embeds the YouTube trailer when `trailer_url` is set,
+and shows a "Search the trailer on YouTube" link otherwise. To auto-fill
+trailers during imports, set a free TMDB key
+(<https://www.themoviedb.org/settings/api>):
+
+```bash
+export TMDB_API_KEY="your-tmdb-key"    # or pass --tmdb-key
+```
+
+Both import commands then fetch the official trailer from TMDB (trying
+fr-FR first, then en-US). You can also set or edit `trailer_url` manually in
+the admin or via the CSV column of the same name.
 
 Tips:
 - Photograph the back covers straight-on with the barcode sharp and unglare-y;

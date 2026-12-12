@@ -454,3 +454,114 @@ class ResellerJunkTests(TestCase):
         )
         self.assertEqual(cut_reseller_junk("Clean Title (DVD)"), "Clean Title (DVD)")
         self.assertEqual(cut_reseller_junk(""), "")
+
+
+class TrailerTests(TestCase):
+    def test_youtube_embed_url(self):
+        movie = make_movie(title="Trailer Film", year=2001)
+        movie.trailer_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        self.assertEqual(
+            movie.youtube_embed_url, "https://www.youtube.com/embed/dQw4w9WgXcQ"
+        )
+        movie.trailer_url = "https://youtu.be/dQw4w9WgXcQ"
+        self.assertEqual(
+            movie.youtube_embed_url, "https://www.youtube.com/embed/dQw4w9WgXcQ"
+        )
+        movie.trailer_url = "https://vimeo.com/12345"
+        self.assertIsNone(movie.youtube_embed_url)
+
+    def test_detail_embeds_youtube(self):
+        movie = make_movie(title="Embed Film", year=2001)
+        movie.trailer_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        movie.save()
+        response = self.client.get(movie.get_absolute_url())
+        self.assertContains(response, "https://www.youtube.com/embed/dQw4w9WgXcQ")
+
+    def test_detail_falls_back_to_search_link(self):
+        movie = make_movie(title="No Trailer Film", year=2001)
+        response = self.client.get(movie.get_absolute_url())
+        self.assertContains(response, "youtube.com/results?search_query=")
+
+    def test_tmdb_trailer_lookup(self):
+        from catalog.metadata import TmdbProvider
+
+        calls = []
+
+        def fetcher(url, timeout):
+            calls.append(url)
+            if "/search/movie" in url:
+                return b'{"results":[{"id":42}]}'
+            return b'{"results":[{"site":"YouTube","type":"Trailer","key":"abcDEF12345"}]}'
+
+        provider = TmdbProvider("tmdbkey", fetcher=fetcher)
+        url = provider.trailer("Test Movie", year=2001)
+        self.assertEqual(url, "https://www.youtube.com/watch?v=abcDEF12345")
+        self.assertIn("query=Test+Movie", calls[0])
+        self.assertIn("year=2001", calls[0])
+        self.assertIn("api_key=tmdbkey", calls[0])
+        self.assertIn("/movie/42/videos", calls[1])
+
+    def test_tmdb_trailer_no_result(self):
+        from catalog.metadata import TmdbProvider
+
+        provider = TmdbProvider("tmdbkey", fetcher=lambda url, timeout: b'{"results":[]}')
+        self.assertIsNone(provider.trailer("Unknown"))
+
+    def test_attach_trailer(self):
+        from catalog.imports import attach_trailer
+        from catalog.metadata import TmdbProvider
+
+        def fetcher(url, timeout):
+            if "/search/movie" in url:
+                return b'{"results":[{"id":7}]}'
+            return b'{"results":[{"site":"YouTube","type":"Trailer","key":"xyz12345678"}]}'
+
+        data = {"title": "Test Movie", "year": 2001}
+        attach_trailer(data, TmdbProvider("k", fetcher=fetcher))
+        self.assertEqual(data["trailer_url"], "https://www.youtube.com/watch?v=xyz12345678")
+
+
+class BarcodeOcrFallbackTests(TestCase):
+    def test_ean_miss_falls_back_to_ocr(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_barcodes as module
+        from catalog.metadata import OmdbProvider, UpcItemDbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Test Movie","Year":"2001","Rated":"PG",'
+                b'"Runtime":"100 min","Genre":"Drama","Language":"French",'
+                b'"Director":"Someone","Plot":"A plot.","Poster":""}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "back1.jpg").touch()
+
+            with patch.object(
+                module, "decode_barcodes", lambda p: ["3333297867719"]
+            ), patch.object(
+                module,
+                "UpcItemDbProvider",
+                lambda: UpcItemDbProvider(
+                    fetcher=lambda url, timeout: b'{"code":"OK","total":0}'
+                ),
+            ), patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ), patch(
+                "catalog.management.commands.import_photos.ocr_candidates",
+                lambda p: ["Test Movie"],
+            ):
+                call_command(
+                    "import_barcodes", tmp, api_key="testkey", yes=True, no_poster=True
+                )
+
+        movie = Movie.objects.get(title="Test Movie")
+        self.assertEqual(movie.barcode, "3333297867719")

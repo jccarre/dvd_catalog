@@ -17,8 +17,8 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from catalog.imports import save_movie, search_candidates
-from catalog.metadata import OmdbProvider
+from catalog.imports import attach_trailer, save_movie, search_candidates
+from catalog.metadata import OmdbProvider, TmdbProvider
 from catalog.models import Movie
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -120,6 +120,11 @@ class Command(BaseCommand):
             help="OMDb API key (defaults to the OMDB_API_KEY environment variable)",
         )
         parser.add_argument(
+            "--tmdb-key",
+            default=None,
+            help="TMDB API key for trailer lookup (defaults to TMDB_API_KEY env; optional)",
+        )
+        parser.add_argument(
             "--yes",
             action="store_true",
             help="Accept the first match for every photo without asking",
@@ -163,6 +168,8 @@ class Command(BaseCommand):
             )
 
         provider = OmdbProvider(api_key)
+        tmdb_key = options["tmdb_key"] or os.environ.get("TMDB_API_KEY")
+        tmdb = TmdbProvider(tmdb_key) if tmdb_key else None
         created = matched = failed = 0
 
         for photo in photos:
@@ -173,6 +180,9 @@ class Command(BaseCommand):
                 failed += 1
                 self.stdout.write(self.style.ERROR("No match — skipped."))
                 continue
+
+            if tmdb:
+                attach_trailer(movie_data, tmdb, log=self.stdout)
 
             if options["dry_run"]:
                 self.stdout.write(self.style.WARNING("Dry run: nothing saved."))

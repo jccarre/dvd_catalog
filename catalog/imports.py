@@ -57,10 +57,11 @@ def save_movie(data, download=True, barcode="", log=None):
             "director": data["director"],
             "synopsis": data["synopsis"],
             "poster_url": data["poster_url"],
+            "trailer_url": data.get("trailer_url", ""),
         },
     )
     if not created:
-        for field in ("rating", "runtime", "director", "synopsis", "poster_url"):
+        for field in ("rating", "runtime", "director", "synopsis", "poster_url", "trailer_url"):
             if data.get(field) and not getattr(movie, field):
                 setattr(movie, field, data[field])
 
@@ -83,3 +84,17 @@ def save_movie(data, download=True, barcode="", log=None):
 
     movie.save()
     return movie, created
+
+
+def attach_trailer(data, tmdb, log=None):
+    """Fetch a YouTube trailer URL from TMDB and add it to the movie data."""
+    try:
+        url = tmdb.trailer(data["title"], data.get("year"))
+    except Exception as exc:
+        if log:
+            log.warning(f"Trailer lookup failed: {exc}")
+        return
+    if url:
+        data["trailer_url"] = url
+        if log:
+            log.write(f"Trailer: {url}")
