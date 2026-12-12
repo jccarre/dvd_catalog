@@ -1,0 +1,85 @@
+"""Shared helpers for the import commands (photos, barcodes, CSV)."""
+
+from django.core.files.base import ContentFile
+
+from catalog.models import Genre, Language, Movie
+
+
+def download_poster(url, timeout=20):
+    import urllib.request
+
+    request = urllib.request.Request(url, headers={"User-Agent": "dvd-catalog/1.0"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        content_type = response.headers.get("Content-Type", "")
+        if not content_type.startswith("image/"):
+            raise RuntimeError(f"not an image response ({content_type})")
+        return response.read(), content_type.split("/")[-1].split(";")[0]
+
+
+def confirm(found):
+    try:
+        answer = input("Keep this match? [Y/n] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in ("", "y", "yes")
+
+
+def search_candidates(provider, candidates, auto_accept=False, log=None):
+    """Query the provider with each candidate until a match is accepted."""
+    for candidate in candidates:
+        try:
+            found = provider.search(candidate)
+        except RuntimeError as exc:
+            if log:
+                log.error(str(exc))
+            return None
+        if found is None:
+            continue
+
+        if log:
+            log.write(
+                f"Match: {found['title']} ({found['year']}) — {', '.join(found['genres'])} "
+                f"— rated {found['rating']}"
+            )
+        if auto_accept or confirm(found):
+            return found
+        return None
+    return None
+
+
+def save_movie(data, download=True, barcode="", log=None):
+    movie, created = Movie.objects.get_or_create(
+        title=data["title"],
+        year=data["year"],
+        defaults={
+            "rating": data["rating"],
+            "runtime": data["runtime"],
+            "director": data["director"],
+            "synopsis": data["synopsis"],
+            "poster_url": data["poster_url"],
+        },
+    )
+    if not created:
+        for field in ("rating", "runtime", "director", "synopsis", "poster_url"):
+            if data.get(field) and not getattr(movie, field):
+                setattr(movie, field, data[field])
+
+    movie.genres.set(
+        [Genre.objects.get_or_create(name=name)[0] for name in data["genres"]]
+    )
+    movie.languages.set(
+        [Language.objects.get_or_create(name=name)[0] for name in data["languages"]]
+    )
+    if barcode and not movie.barcode:
+        movie.barcode = barcode
+
+    if download and data.get("poster_url") and not movie.poster:
+        try:
+            content, extension = download_poster(data["poster_url"])
+            movie.poster.save(f"{movie.pk}.{extension}", ContentFile(content), save=False)
+        except Exception as exc:
+            if log:
+                log.warning(f"Poster download failed: {exc}")
+
+    movie.save()
+    return movie, created

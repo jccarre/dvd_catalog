@@ -79,3 +79,51 @@ class OmdbProvider:
             "languages": split_csv(data.get("Language")),
             "poster_url": data.get("Poster", "").strip(),
         }
+
+
+class UpcItemDbProvider:
+    """EAN/UPC -> product title lookup via the free UPCitemdb trial API
+    (https://www.upcitemdb.com, 100 requests/day, no key)."""
+
+    name = "upcitemdb"
+    lookup_url = "https://api.upcitemdb.com/prod/trial/lookup"
+
+    def __init__(self, fetcher=None):
+        self.fetcher = fetcher or OmdbProvider._default_fetcher
+
+    def lookup(self, code, timeout=15):
+        url = self.lookup_url + "?" + urllib.parse.urlencode({"upc": code})
+        try:
+            raw = self.fetcher(url, timeout)
+        except Exception as exc:
+            raise RuntimeError(f"UPCitemdb request failed for {code}: {exc}") from exc
+        data = json.loads(raw.decode("utf-8"))
+        items = data.get("items") or []
+        if not items:
+            return None
+        item = items[0]
+        title = clean_product_title(item.get("title", ""))
+        if not title:
+            return None
+        return {
+            "barcode": code,
+            "title": title,
+            "raw_title": item.get("title", ""),
+            "brand": (item.get("brand") or "").strip(),
+        }
+
+
+PAREN_SEGMENT = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+PRODUCT_NOISE = re.compile(
+    r"\b(dvds?|blu[- ]?rays?|dvd video|edition|collector|coffret|import"
+    r"|pal|region\s*\d+|ws|remaster(ed)?)\b[\s,\-:]*",
+    re.IGNORECASE,
+)
+
+
+def clean_product_title(raw):
+    title = PAREN_SEGMENT.sub(" ", raw or "")
+    title = PRODUCT_NOISE.sub(" ", title)
+    title = re.sub(r"\s*[-–—|]\s*(?:$|^)", " ", title)
+    title = re.sub(r"\s+", " ", title).strip(" -–—|,:")
+    return title

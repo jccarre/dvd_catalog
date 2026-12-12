@@ -289,3 +289,134 @@ class MultiPassOcrTests(TestCase):
             variants = preprocess_image(path)
         self.assertEqual(len(variants), 2)
         self.assertGreaterEqual(variants[0].width, 1000)
+
+
+class BarcodeTests(TestCase):
+    def test_valid_codes_filters_formats_and_dupes(self):
+        from catalog.barcodes import valid_codes
+
+        results = [
+            ("3606316274217", "EAN_13"),
+            ("3606316274217", "EAN_13"),
+            ("3606316274", "EAN_8"),
+            ("QR-CONTENT", "QR_CODE"),
+            ("00732195", "UPC_A"),
+        ]
+        self.assertEqual(valid_codes(results), ["3606316274217", "00732195"])
+
+
+class ProductTitleTests(TestCase):
+    def test_clean_product_title(self):
+        from catalog.metadata import clean_product_title
+
+        self.assertEqual(clean_product_title("Mad Max: Fury Road (DVD)"), "Mad Max: Fury Road")
+        self.assertEqual(clean_product_title("THE MATRIX - DVD"), "THE MATRIX")
+        self.assertEqual(
+            clean_product_title("Amélie (2001) (Édition Collector, 2 DVD)"), "Amélie"
+        )
+        self.assertEqual(
+            clean_product_title("Star Wars: Episode IV - A New Hope (Blu-ray)"),
+            "Star Wars: Episode IV - A New Hope",
+        )
+        self.assertEqual(clean_product_title(""), "")
+
+    def test_upcitemdb_lookup(self):
+        from catalog.metadata import UpcItemDbProvider
+
+        captured = {}
+
+        def fake_fetcher(url, timeout):
+            captured["url"] = url
+            return (
+                b'{"code":"OK","total":1,"items":[{"title":"Mad Max: Fury Road (DVD)",'
+                b'"brand":"Warner Home Video","category":"DVD Movies"}]}'
+            )
+
+        provider = UpcItemDbProvider(fetcher=fake_fetcher)
+        result = provider.lookup("9321337118469")
+        self.assertIn("upc=9321337118469", captured["url"])
+        self.assertEqual(result["title"], "Mad Max: Fury Road")
+        self.assertEqual(result["barcode"], "9321337118469")
+
+    def test_upcitemdb_lookup_no_items(self):
+        from catalog.metadata import UpcItemDbProvider
+
+        provider = UpcItemDbProvider(fetcher=lambda url, timeout: b'{"code":"OK","total":0}')
+        self.assertIsNone(provider.lookup("0000000000000"))
+
+
+class ImportBarcodesCommandTests(TestCase):
+    def _fake_omdb_response(self):
+        return (
+            b'{"Response":"True","Title":"Test Movie","Year":"2001","Rated":"PG",'
+            b'"Runtime":"100 min","Genre":"Drama","Language":"French",'
+            b'"Director":"Someone","Plot":"A plot.","Poster":""}'
+        )
+
+    def _fake_upc_response(self):
+        return (
+            b'{"code":"OK","total":1,"items":[{"title":"Test Movie (DVD)",'
+            b'"brand":"Studio","category":"DVD"}]}'
+        )
+
+    def test_import_from_codes(self):
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_barcodes as module
+        from catalog.metadata import OmdbProvider, UpcItemDbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return self._fake_omdb_response()
+
+        def upc_fetcher(url, timeout):
+            return self._fake_upc_response()
+
+        with patch.object(
+            module, "OmdbProvider", lambda key: OmdbProvider(key, fetcher=omdb_fetcher)
+        ), patch.object(
+            module, "UpcItemDbProvider", lambda: UpcItemDbProvider(fetcher=upc_fetcher)
+        ):
+            call_command(
+                "import_barcodes",
+                codes=["3606316274217"],
+                api_key="testkey",
+                yes=True,
+                no_poster=True,
+            )
+
+        movie = Movie.objects.get(title="Test Movie")
+        self.assertEqual(movie.barcode, "3606316274217")
+        self.assertEqual(movie.rating, "PG")
+
+    def test_dry_run_saves_nothing(self):
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_barcodes as module
+        from catalog.metadata import OmdbProvider, UpcItemDbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return self._fake_omdb_response()
+
+        def upc_fetcher(url, timeout):
+            return self._fake_upc_response()
+
+        with patch.object(
+            module, "OmdbProvider", lambda key: OmdbProvider(key, fetcher=omdb_fetcher)
+        ), patch.object(
+            module, "UpcItemDbProvider", lambda: UpcItemDbProvider(fetcher=upc_fetcher)
+        ):
+            call_command(
+                "import_barcodes",
+                codes=["3606316274217"],
+                api_key="testkey",
+                yes=True,
+                no_poster=True,
+                dry_run=True,
+            )
+        self.assertEqual(Movie.objects.count(), 0)

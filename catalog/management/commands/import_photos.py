@@ -11,14 +11,15 @@ Requires: pip install pytesseract Pillow, plus the Tesseract binary
 Set the OMDB_API_KEY environment variable or pass --api-key.
 """
 
+import os
 import re
 from pathlib import Path
 
-from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 
+from catalog.imports import save_movie, search_candidates
 from catalog.metadata import OmdbProvider
-from catalog.models import Genre, Language, Movie
+from catalog.models import Movie
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 OCR_NOISE_PATTERN = re.compile(
@@ -105,17 +106,6 @@ def title_from_filename(path):
     return title, int(year_match.group(1)) if year_match else None
 
 
-def download_poster(url, timeout=20):
-    import urllib.request
-
-    request = urllib.request.Request(url, headers={"User-Agent": "dvd-catalog/1.0"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        content_type = response.headers.get("Content-Type", "")
-        if not content_type.startswith("image/"):
-            raise RuntimeError(f"not an image response ({content_type})")
-        return response.read(), content_type.split("/")[-1].split(";")[0]
-
-
 class Command(BaseCommand):
     help = (
         "Read DVD cover photos from a folder, identify each movie with OCR + "
@@ -144,8 +134,6 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        import os
-
         api_key = options["api_key"] or os.environ.get("OMDB_API_KEY")
         if not api_key:
             raise CommandError(
@@ -191,7 +179,9 @@ class Command(BaseCommand):
                 matched += 1
                 continue
 
-            _, was_created = self.save_movie(movie_data, download=not options["no_poster"])
+            _, was_created = save_movie(
+                movie_data, download=not options["no_poster"], log=self.stdout
+            )
             if was_created:
                 created += 1
                 self.stdout.write(self.style.SUCCESS(f"Added: {movie_data['title']}"))
@@ -211,7 +201,7 @@ class Command(BaseCommand):
     def identify(self, photo, provider, use_ocr, options):
         candidates = ocr_candidates(photo) if use_ocr else []
 
-        name_title, name_year = title_from_filename(photo)
+        name_title, _ = title_from_filename(photo)
         if name_title and name_title not in candidates:
             candidates.append(name_title)
 
@@ -220,62 +210,6 @@ class Command(BaseCommand):
             return None
 
         self.stdout.write(f"Candidates: {candidates}")
-        for candidate in candidates:
-            try:
-                found = provider.search(candidate)
-            except RuntimeError as exc:
-                self.stdout.write(self.style.ERROR(str(exc)))
-                return None
-            if found is None:
-                continue
-
-            self.stdout.write(
-                f"Match: {found['title']} ({found['year']}) — {', '.join(found['genres'])} "
-                f"— rated {found['rating']}"
-            )
-            if options["yes"] or self.confirm(found):
-                return found
-            return None
-        return None
-
-    @staticmethod
-    def confirm(found):
-        try:
-            answer = input("Keep this match? [Y/n] ").strip().lower()
-        except EOFError:
-            return False
-        return answer in ("", "y", "yes")
-
-    def save_movie(self, data, download=True):
-        movie, created = Movie.objects.get_or_create(
-            title=data["title"],
-            year=data["year"],
-            defaults={
-                "rating": data["rating"],
-                "runtime": data["runtime"],
-                "director": data["director"],
-                "synopsis": data["synopsis"],
-                "poster_url": data["poster_url"],
-            },
+        return search_candidates(
+            provider, candidates, auto_accept=options["yes"], log=self.stdout
         )
-        if not created:
-            for field in ("rating", "runtime", "director", "synopsis", "poster_url"):
-                if data.get(field) and not getattr(movie, field):
-                    setattr(movie, field, data[field])
-
-        movie.genres.set(
-            [Genre.objects.get_or_create(name=name)[0] for name in data["genres"]]
-        )
-        movie.languages.set(
-            [Language.objects.get_or_create(name=name)[0] for name in data["languages"]]
-        )
-
-        if download and data.get("poster_url") and not movie.poster:
-            try:
-                content, extension = download_poster(data["poster_url"])
-                movie.poster.save(f"{movie.pk}.{extension}", ContentFile(content), save=False)
-            except Exception as exc:
-                self.stdout.write(self.style.WARNING(f"Poster download failed: {exc}"))
-
-        movie.save()
-        return movie, created

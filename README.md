@@ -68,7 +68,33 @@ Three ways, all feeding the same database:
    Stylized title fonts are OCR's weak spot: the command already runs several
    passes (full cover, contrast-enhanced, upscaled, top-third crop, sparse
    text mode) and merges the candidates, but very graphical logos may still
-   be missed — the file-name fallback (`title_year.jpg`) then saves the day.
+   be missed — use the barcode method below instead, it is much more reliable.
+
+## Barcode import (recommended)
+
+Every DVD case has an EAN-13/UPC-A barcode on the back — that is the most
+reliable identifier, and decoding it needs no OCR at all:
+
+```bash
+# Photograph the BACK covers (barcode visible), then:
+export OMDB_API_KEY="your-free-key"
+python manage.py import_barcodes ~/Pictures/dvd_backs --yes
+
+# Or type/scan codes directly (any phone barcode scanner app works):
+python manage.py import_barcodes --codes 3606316274217 5051889530965 --yes
+```
+
+Per code it: decodes the EAN (zxing-cpp, pure pip install, no system
+dependency) → looks it up on UPCitemdb (free, no key, 100 lookups/day) to get
+the product title → cleans it (strips "(DVD)", "Édition Collector"… ) → asks
+OMDb for the full metadata → saves the movie with the barcode stored.
+Same flags as import_photos: `--dry-run`, `--no-poster`, `--api-key`, `--yes`.
+
+Tips:
+- Photograph the back covers straight-on with the barcode sharp and unglare-y;
+  zxing-cpp handles moderate angles and low light well.
+- Batch in groups of ~90 (UPCitemdb trial limit is 100 lookups/day) or use
+  the free `--codes` mode, which does not consume the photo-lookup quota.
 
 ## Project layout
 
@@ -88,3 +114,5 @@ data/            Sample CSV for import_csv
   import — the OMDb client is mocked, no network needed).
 - To swap OMDb for another provider later, implement the same
   `search(title, year)` interface as `catalog.metadata.OmdbProvider`.
+- Shared import plumbing (match confirmation, saving, poster download) lives
+  in `catalog/imports.py`; barcode decoding in `catalog/barcodes.py`.
