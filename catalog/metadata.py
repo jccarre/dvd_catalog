@@ -4,6 +4,7 @@ Currently implemented: OMDb (https://www.omdbapi.com, IMDb data, free API key).
 The provider takes an injectable ``fetcher`` so tests can run without network.
 """
 
+import difflib
 import json
 import re
 import urllib.parse
@@ -52,15 +53,50 @@ class OmdbProvider:
         params = {"apikey": self.api_key, "t": title, "type": "movie"}
         if year:
             params["y"] = str(year)
+        found = self._request(params, timeout=timeout, label=title)
+        if found is not None:
+            return found
+        return self._search_fallback(title, year, timeout=timeout)
+
+    def by_id(self, imdb_id, timeout=15):
+        """Exact lookup by IMDb identifier (e.g. from an imdb.com URL)."""
+        return self._request(
+            {"apikey": self.api_key, "i": imdb_id}, timeout=timeout, label=imdb_id
+        )
+
+    def _request(self, params, timeout=15, label=""):
+        url = self.base_url + "?" + urllib.parse.urlencode(params)
+        try:
+            raw = self.fetcher(url, timeout)
+        except Exception as exc:
+            raise RuntimeError(f"OMDb request failed for {label!r}: {exc}") from exc
+        data = json.loads(raw.decode("utf-8"))
+        if data.get("Response") != "True":
+            return None
+        return self.normalize(data)
+
+    def _search_fallback(self, title, year=None, timeout=15):
+        """OMDb's fuzzy search endpoint, for titles the exact lookup misses."""
+        params = {"apikey": self.api_key, "s": title, "type": "movie"}
         url = self.base_url + "?" + urllib.parse.urlencode(params)
         try:
             raw = self.fetcher(url, timeout)
         except Exception as exc:
             raise RuntimeError(f"OMDb request failed for {title!r}: {exc}") from exc
         data = json.loads(raw.decode("utf-8"))
-        if data.get("Response") != "True":
+        results = data.get("Search") or []
+        if not results:
             return None
-        return self.normalize(data)
+        best = max(
+            results,
+            key=lambda item: (
+                difflib.SequenceMatcher(
+                    None, title.lower(), str(item.get("Title", "")).lower()
+                ).ratio(),
+                year and str(item.get("Year", "")).startswith(str(year)),
+            ),
+        )
+        return self.by_id(best.get("imdbID"), timeout=timeout)
 
     @staticmethod
     def normalize(data):
@@ -154,6 +190,26 @@ def cut_reseller_junk(raw):
     return (raw or "")[:cut]
 
 
+IMDB_ID_PATTERN = re.compile(r"tt\d{5,}", re.IGNORECASE)
+IMDB_URL_PATTERN = re.compile(r"imdb\.com/title/(tt\d{5,})", re.IGNORECASE)
+TMDB_URL_PATTERN = re.compile(r"themoviedb\.org/movie/(\d+)", re.IGNORECASE)
+
+
+def movie_id_from_url(url):
+    """Extract (source, id) from an IMDb/TMDB movie URL (or bare tt-id)."""
+    url = (url or "").strip()
+    match = IMDB_URL_PATTERN.search(url)
+    if match:
+        return ("imdb", match.group(1).lower())
+    match = TMDB_URL_PATTERN.search(url)
+    if match:
+        return ("tmdb", match.group(1))
+    match = IMDB_ID_PATTERN.fullmatch(url)
+    if match:
+        return ("imdb", url.lower())
+    return None
+
+
 class TmdbProvider:
     """Trailer lookup via TMDB (https://www.themoviedb.org, free API key)."""
 
@@ -170,6 +226,65 @@ class TmdbProvider:
         url = self.base_url + path + "?" + urllib.parse.urlencode(params)
         raw = self.fetcher(url, timeout)
         return json.loads(raw.decode("utf-8"))
+
+    def details(self, tmdb_id, timeout=15):
+        """Full movie data by TMDB id (e.g. from a themoviedb.org URL)."""
+        data = self._get(
+            f"/movie/{tmdb_id}",
+            {
+                "language": self.language,
+                "append_to_response": "credits,videos",
+            },
+            timeout=timeout,
+        )
+        year = None
+        match = re.match(r"(\d{4})", str(data.get("release_date", "")))
+        if match:
+            year = int(match.group(1))
+        director = ""
+        for member in (data.get("credits", {}) or {}).get("crew") or []:
+            if member.get("job") == "Director":
+                director = member.get("name", "")
+                break
+        trailer_url = ""
+        for language in (self.language, "en-US"):
+            videos_data = self._get(
+                f"/movie/{tmdb_id}/videos", {"language": language}, timeout=timeout
+            )
+            videos = [
+                v for v in (videos_data.get("results") or [])
+                if v.get("site") == "YouTube"
+            ]
+            trailers = [
+                v for v in videos
+                if v.get("type") == "Trailer" or "trailer" in v.get("name", "").lower()
+            ]
+            for pool in (trailers, videos):
+                if pool:
+                    trailer_url = "https://www.youtube.com/watch?v=" + pool[0]["key"]
+                    break
+            if trailer_url:
+                break
+        poster_path = (data.get("poster_path") or "").strip()
+        return {
+            "title": data.get("title", "").strip(),
+            "original_title": data.get("original_title", "").strip(),
+            "year": year,
+            "rating": "NR",
+            "runtime": data.get("runtime") or None,
+            "director": director,
+            "synopsis": (data.get("overview") or "").strip(),
+            "genres": [g.get("name", "") for g in data.get("genres") or []],
+            "languages": [
+                l.get("english_name", "") or l.get("name", "")
+                for l in data.get("spoken_languages") or []
+            ],
+            "awards": [],
+            "poster_url": (
+                "https://image.tmdb.org/t/p/w500" + poster_path if poster_path else ""
+            ),
+            "trailer_url": trailer_url,
+        }
 
     def trailer(self, title, year=None):
         params = {"query": title}

@@ -41,7 +41,7 @@ Three ways, all feeding the same database:
    ```
    title, original_title, year, rating, runtime, director,
    genres, languages, subtitles, awards, personal_rating,
-   synopsis, poster_url, trailer_url, location, barcode
+   synopsis, poster_url, trailer_url, movie_url, location, barcode
    ```
 
    Multi-value fields (`genres`, `languages`, `subtitles`, `awards`) use `|`
@@ -63,6 +63,26 @@ Three ways, all feeding the same database:
    Mad Max: Fury Road,2015,5
    Arrival,2016,4
    ```
+
+   **Most reliable of all: paste the movie URL.** Add a `movie_url` column
+   with the IMDb or TMDB page of each movie (found in seconds by hand —
+   search is where automatic title lookup fails) and `--enrich` loads the
+   data *by identifier*, with zero ambiguity:
+
+   ```csv
+   title,movie_url,personal_rating
+   Les Misérables,https://www.imdb.com/title/tt10199590/,4
+   Arrival,https://www.themoviedb.org/movie/329865-arrival,5
+   ```
+
+   - **IMDb URLs** (via the OMDb key you already have) give the fullest data:
+     genres, rating, runtime, director, synopsis, poster and awards.
+   - **TMDB URLs** give French titles/synopses/posters and the trailer
+     (needs `TMDB_API_KEY`, free) but no awards or age rating.
+
+   A bare IMDb id (`tt10199590`) works too. The title search itself was also
+   made more forgiving: OMDb's fuzzy search endpoint is now used as a
+   fallback when the exact lookup misses.
 
 3. **Photo-based import** — photograph each DVD cover, put the photos in a
    folder, then run:

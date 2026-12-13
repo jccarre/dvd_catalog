@@ -1136,3 +1136,198 @@ class ImportCsvEnrichTests(TestCase):
             with patch.dict(os.environ, {"OMDB_API_KEY": ""}):
                 with self.assertRaises(CommandError):
                     call_command("import_csv", csv_path, enrich=True)
+
+
+class OmdbIdLookupTests(TestCase):
+    def test_by_id_queries_the_i_endpoint(self):
+        from catalog.metadata import OmdbProvider
+
+        captured = {}
+
+        def fake_fetcher(url, timeout):
+            captured["url"] = url
+            return (
+                b'{"Response":"True","Title":"Arrival","Year":"2016","Rated":"PG-13",'
+                b'"Runtime":"116 min","Genre":"Drama,Mystery","Language":"English",'
+                b'"Director":"Denis Villeneuve","Plot":"A linguist.","Poster":"p.jpg",'
+                b'"imdbID":"tt2543164"}'
+            )
+
+        provider = OmdbProvider("testkey", fetcher=fake_fetcher)
+        result = provider.by_id("tt2543164")
+        self.assertIn("i=tt2543164", captured["url"])
+        self.assertEqual(result["title"], "Arrival")
+        self.assertEqual(result["director"], "Denis Villeneuve")
+
+    def test_search_falls_back_to_the_s_endpoint(self):
+        from catalog.metadata import OmdbProvider
+
+        def fake_fetcher(url, timeout):
+            if "s=" in url:
+                return (
+                    b'{"Response":"True","Search":[{"Title":"Les Mis\\u00e9rables",'
+                    b'"Year":"2019","imdbID":"tt10199590"}]}'
+                )
+            if "i=" in url:
+                return (
+                    b'{"Response":"True","Title":"Les Mis\u00e9rables","Year":"2019",'
+                    b'"Rated":"R","Runtime":"103 min","Genre":"Drama","Language":"French",'
+                    b'"Director":"Ladj Ly","Plot":"A plot.","Poster":"p.jpg"}'
+                )
+            return b'{"Response":"False","Error":"Movie not found!"}'
+
+        provider = OmdbProvider("testkey", fetcher=fake_fetcher)
+        result = provider.search("LES MISERABLES")
+        self.assertEqual(result["title"], "Les Misérables")
+        self.assertEqual(result["year"], 2019)
+
+    def test_search_returns_none_when_both_endpoints_miss(self):
+        from catalog.metadata import OmdbProvider
+
+        provider = OmdbProvider(
+            "testkey", fetcher=lambda url, timeout: b'{"Response":"False"}'
+        )
+        self.assertIsNone(provider.search("Unknown Movie"))
+
+
+class MovieUrlTests(TestCase):
+    def test_imdb_url(self):
+        from catalog.metadata import movie_id_from_url
+
+        self.assertEqual(
+            movie_id_from_url("https://www.imdb.com/title/tt2543164/?ref_=fn_tt_tt"),
+            ("imdb", "tt2543164"),
+        )
+
+    def test_tmdb_url(self):
+        from catalog.metadata import movie_id_from_url
+
+        self.assertEqual(
+            movie_id_from_url("https://www.themoviedb.org/movie/329865-arrival"),
+            ("tmdb", "329865"),
+        )
+
+    def test_bare_imdb_id(self):
+        from catalog.metadata import movie_id_from_url
+
+        self.assertEqual(movie_id_from_url("tt0133093"), ("imdb", "tt0133093"))
+
+    def test_other_urls_return_none(self):
+        from catalog.metadata import movie_id_from_url
+
+        self.assertIsNone(movie_id_from_url("https://en.wikipedia.org/wiki/Arrival"))
+        self.assertIsNone(movie_id_from_url(""))
+
+
+class TmdbDetailsTests(TestCase):
+    def test_details_normalizes_tmdb_movie(self):
+        from catalog.metadata import TmdbProvider
+
+        def fake_fetcher(url, timeout):
+            if "/videos" in url:
+                return (
+                    b'{"results":[{"site":"YouTube","type":"Trailer","key":"abc123",'
+                    b'"name":"Trailer"}]}'
+                )
+            return (
+                b'{"title":"Arrival","original_title":"Arrival",'
+                b'"release_date":"2016-11-09","runtime":116,'
+                b'"overview":"Un linguiste.","genres":[{"name":"Drama"}],'
+                b'"spoken_languages":[{"english_name":"English"}],'
+                b'"poster_path":"/x.jpg",'
+                b'"credits":{"crew":[{"job":"Director","name":"Denis Villeneuve"}]}}'
+            )
+
+        provider = TmdbProvider("testkey", fetcher=fake_fetcher)
+        found = provider.details("329865")
+        self.assertEqual(found["title"], "Arrival")
+        self.assertEqual(found["year"], 2016)
+        self.assertEqual(found["director"], "Denis Villeneuve")
+        self.assertEqual(found["runtime"], 116)
+        self.assertEqual(found["genres"], ["Drama"])
+        self.assertEqual(found["languages"], ["English"])
+        self.assertEqual(
+            found["poster_url"], "https://image.tmdb.org/t/p/w500/x.jpg"
+        )
+        self.assertEqual(found["trailer_url"], "https://www.youtube.com/watch?v=abc123")
+
+
+class ImportCsvUrlTests(TestCase):
+    def _write_csv(self, path, content):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def test_movie_url_imports_by_imdb_id(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        requested = []
+
+        def omdb_fetcher(url, timeout):
+            if "i=tt2543164" in url:
+                requested.append("tt2543164")
+                return (
+                    b'{"Response":"True","Title":"Arrival","Year":"2016",'
+                    b'"Rated":"PG-13","Runtime":"116 min","Genre":"Drama,Mystery",'
+                    b'"Language":"English","Director":"Denis Villeneuve",'
+                    b'"Plot":"A linguist.","Poster":"p.jpg"}'
+                )
+            requested.append("title-search")
+            return b'{"Response":"False"}'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = self._write_csv(
+                os.path.join(tmp, "movies.csv"),
+                "title,movie_url\nArrival,https://www.imdb.com/title/tt2543164/\n",
+            )
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_csv", csv_path, enrich=True, api_key="testkey")
+
+        self.assertEqual(requested, ["tt2543164"])
+        movie = Movie.objects.get(title="Arrival")
+        self.assertEqual(movie.year, 2016)
+        self.assertEqual(movie.director, "Denis Villeneuve")
+
+    def test_movie_url_fills_year_when_missing(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Arrival","Year":"2016",'
+                b'"Rated":"PG-13","Runtime":"116 min","Genre":"Drama",'
+                b'"Language":"English","Director":"Denis Villeneuve",'
+                b'"Plot":"A linguist.","Poster":"p.jpg"}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = self._write_csv(
+                os.path.join(tmp, "movies.csv"),
+                "title,movie_url\nArrival,tt2543164\n",
+            )
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_csv", csv_path, enrich=True, api_key="testkey")
+
+        movie = Movie.objects.get(title="Arrival")
+        self.assertEqual(movie.year, 2016)

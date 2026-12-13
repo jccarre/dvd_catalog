@@ -1,10 +1,11 @@
 import csv
 import os
+import re
 
 from django.core.management.base import BaseCommand, CommandError
 
 from catalog.imports import CommandLogger, attach_trailer
-from catalog.metadata import OmdbProvider, TmdbProvider
+from catalog.metadata import OmdbProvider, TmdbProvider, movie_id_from_url
 from catalog.models import Award, Genre, Language, Movie
 
 COLUMNS = {
@@ -22,6 +23,7 @@ COLUMNS = {
     "synopsis": "optional",
     "poster_url": "optional",
     "trailer_url": "optional, YouTube URL of the trailer",
+    "movie_url": "optional, IMDb or TMDB movie URL - data is fetched from it with --enrich",
     "location": "optional",
     "barcode": "optional",
 }
@@ -114,6 +116,13 @@ class Command(BaseCommand):
                         "location": (row.get("location") or "").strip(),
                         "barcode": (row.get("barcode") or "").strip(),
                     }
+                    movie_url = (row.get("movie_url") or "").strip()
+                    ref = movie_id_from_url(movie_url)
+                    if movie_url and ref is None:
+                        log.warning(
+                            f"Line {line_number}: could not read an IMDb/TMDB id "
+                            f"from {movie_url!r}; using the title search instead."
+                        )
 
                     personal_rating = None
                     if (row.get("personal_rating") or "").strip():
@@ -128,15 +137,29 @@ class Command(BaseCommand):
                     csv_awards = split_list(row.get("awards") or "")
                     csv_subtitles = split_list(row.get("subtitles") or "")
 
-                    if provider:
+                    if ref and provider is None:
+                        log.warning(
+                            f"Line {line_number}: {title!r} has a movie_url but --enrich "
+                            "is not set - add --enrich (and an API key) to fetch its data."
+                        )
+                    if provider and ref:
+                        found = self.fetch_by_ref(ref, provider, tmdb, log)
+                    elif provider:
                         found = self.enrich_row(
                             title, year, values, csv_genres, csv_languages, csv_awards, provider, tmdb, log
                         )
-                        if found:
-                            enriched_count += 1
-                            csv_genres = csv_genres or found["genres"]
-                            csv_languages = csv_languages or found["languages"]
-                            csv_awards = csv_awards or found["awards"]
+                    else:
+                        found = None
+                    if found:
+                        if tmdb and not found.get("trailer_url") and not values.get("trailer_url"):
+                            attach_trailer(found, tmdb, log=log)
+                        self.fill_values(found, values)
+                        enriched_count += 1
+                        if year is None and found.get("year"):
+                            year = found["year"]
+                        csv_genres = csv_genres or found["genres"]
+                        csv_languages = csv_languages or found["languages"]
+                        csv_awards = csv_awards or found["awards"]
 
                     if options["dry_run"]:
                         created_count += 1
@@ -183,6 +206,28 @@ class Command(BaseCommand):
                 )
             )
 
+    def fetch_by_ref(self, ref, provider, tmdb, log):
+        kind, value = ref
+        try:
+            if kind == "imdb":
+                found = provider.by_id(value)
+            elif tmdb:
+                found = tmdb.details(value)
+            else:
+                log.warning(
+                    "TMDB URLs need a TMDB key (TMDB_API_KEY env or --tmdb-key); "
+                    "using IMDb URLs instead gives full data with the OMDb key."
+                )
+                return None
+        except RuntimeError as exc:
+            log.error(str(exc))
+            return None
+        if found is None:
+            log.warning(f"Nothing found for {kind} id {value}.")
+            return None
+        log.write(f"Loaded {found['title']} ({found['year']}) from {kind} id {value}.")
+        return found
+
     def enrich_row(self, title, year, values, csv_genres, csv_languages, csv_awards, provider, tmdb, log):
         try:
             found = provider.search(title, year=year)
@@ -195,10 +240,12 @@ class Command(BaseCommand):
         log.write(
             f"OMDb match for {title!r}: {found['title']} ({found['year']})"
         )
-        for field in ("original_title", "rating", "runtime", "director", "synopsis", "poster_url"):
+        return found
+
+    def fill_values(self, found, values):
+        for field in (
+            "original_title", "rating", "runtime", "director",
+            "synopsis", "poster_url", "trailer_url",
+        ):
             if not values.get(field) and found.get(field):
                 values[field] = found[field]
-        if not values.get("trailer_url") and tmdb:
-            attach_trailer(found, tmdb, log=log)
-            values["trailer_url"] = found.get("trailer_url", "")
-        return found
