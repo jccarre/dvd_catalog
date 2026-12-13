@@ -1,7 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 
-from catalog.models import Genre, Language, Movie
+from catalog.models import Award, Genre, Language, Movie
 
 MOVIES = [
     {
@@ -14,6 +14,8 @@ MOVIES = [
         "languages": ["English"],
         "subtitles": ["French", "Spanish"],
         "synopsis": "A computer hacker learns from mysterious rebels about the true nature of his reality and his role in the war against its controllers.",
+        "awards": ["Oscar"],
+        "personal_rating": 5,
         "location": "Shelf A - box 1",
         "barcode": "5051889530965",
     },
@@ -27,6 +29,8 @@ MOVIES = [
         "languages": ["English"],
         "subtitles": ["French"],
         "synopsis": "A thief who steals corporate secrets through the use of dream-sharing technology is given the inverse task of planting an idea into the mind of a C.E.O.",
+        "awards": ["Oscar"],
+        "personal_rating": 4,
         "location": "Shelf A - box 1",
         "barcode": "7321950138398",
     },
@@ -55,6 +59,8 @@ MOVIES = [
         "languages": ["Japanese", "French"],
         "subtitles": ["English", "French"],
         "synopsis": "During her family's move to the suburbs, a sullen 10-year-old girl wanders into a world ruled by gods, witches, and spirits, where humans are changed into beasts.",
+        "awards": ["Palme d'Or", "César", "Oscar"],
+        "personal_rating": 5,
         "location": "Shelf C - box 1",
         "barcode": "3545481001213",
     },
@@ -69,6 +75,8 @@ MOVIES = [
         "languages": ["Korean"],
         "subtitles": ["English", "French"],
         "synopsis": "Greed and class discrimination threaten the newly formed symbiotic relationship between the wealthy Park family and the destitute Kim clan.",
+        "awards": ["Palme d'Or", "César", "Oscar", "BAFTA"],
+        "personal_rating": 4,
         "location": "Shelf C - box 2",
         "barcode": "3700789257835",
     },
@@ -162,6 +170,9 @@ class Command(BaseCommand):
                 Language.objects.get_or_create(name=lang)[0]
                 for lang in data.pop("subtitles")
             ]
+            awards = [
+                Award.objects.get_or_create(name=a)[0] for a in data.pop("awards", [])
+            ]
 
             movie, created = Movie.objects.get_or_create(
                 title=data["title"],
@@ -172,6 +183,7 @@ class Command(BaseCommand):
                 movie.genres.set(genres)
                 movie.languages.set(languages)
                 movie.subtitles.set(subtitles)
+                movie.awards.set(awards)
                 created_movies += 1
 
         User = get_user_model()

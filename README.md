@@ -2,8 +2,15 @@
 
 A small Django website that works like a streaming platform, but only for the
 DVDs you actually own. Browse your collection as a poster grid, and filter by
-**genre**, **age rating**, **spoken language**, **subtitles**, or free-text
+**genre**, **age rating**, **spoken language**, **subtitles**, **award**
+(Oscar, Palme d'Or, César…), or **your own star rating**, plus free-text
 search; sort by title, year, or recently added.
+
+Your personal mark (0–5 stars) and awards are editable per movie in the
+admin (or the CSV columns `personal_rating` and `awards`, the latter with
+`|` separators). Awards are also detected automatically from OMDb data at
+import time (Oscar, Palme d'Or, César, Golden Globes, BAFTA, Golden Lion,
+Golden Bear…).
 
 ## Quick start
 
@@ -69,6 +76,27 @@ Three ways, all feeding the same database:
    passes (full cover, contrast-enhanced, upscaled, top-third crop, sparse
    text mode) and merges the candidates, but very graphical logos may still
    be missed — use the barcode method below instead, it is much more reliable.
+
+## Shelf scan (one photo, many DVDs)
+
+The fastest way to batch-catalogue: photograph a row of DVDs **by the spine**
+(a dozen fits in one frame), then:
+
+```bash
+export OMDB_API_KEY="your-free-key"
+python manage.py import_shelf ~/Pictures/shelf --yes
+```
+
+The command OCRs the photo in several orientations (spine text runs up or
+down, and some spines are upside down), builds a ranked list of title
+candidates (up to `--max-candidates`, default 25), then queries OMDb for each
+and proposes every match: `Import this movie? [y/N]`. Answer `y` per title or
+use `--yes`. Same flags as the other commands (`--dry-run`, `--no-poster`,
+`--tmdb-key`).
+
+Tips: shoot the shelf straight-on, spine text as large as possible; small
+gaps between DVDs help; re-run on a photo any time — movies already in the
+catalog are skipped ("Already in catalog").
 
 ## Barcode import (recommended)
 

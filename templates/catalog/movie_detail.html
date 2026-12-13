@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load catalog_extras %}
 {% block title %}{{ movie.title }}{% endblock %}
 
 {% block content %}
@@ -34,6 +35,15 @@
       </p>
     {% endif %}
 
+    {% if movie.awards.all %}
+      <p class="detail-awards">
+        {% for award in movie.awards.all %}🏆 {{ award.name }}{% if not forloop.last %} · {% endif %}{% endfor %}
+      </p>
+    {% endif %}
+
+    {% if movie.personal_rating %}
+      <li><strong>My rating:</strong> <span class="stars">{{ movie.personal_rating|star_display }}</span></li>
+    {% endif %}
     {% if movie.languages.all %}
       <p><strong>Audio:</strong> {% for language in movie.languages.all %}{{ language.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
     {% endif %}

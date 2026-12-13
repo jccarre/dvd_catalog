@@ -1,7 +1,7 @@
 from django.test import TestCase
 from django.urls import reverse
 
-from catalog.models import Genre, Language, Movie
+from catalog.models import Award, Genre, Language, Movie
 
 
 def make_movie(title="Test Movie", year=2000, rating=Movie.Rating.PG, **kwargs):
@@ -293,10 +293,11 @@ class MultiPassOcrTests(TestCase):
             path = Path(tmp) / "cover.jpg"
             image.save(path)
             variants = preprocess_image(path)
-        self.assertEqual(len(variants), 4)
+        self.assertEqual(len(variants), 5)
         self.assertGreaterEqual(variants[0].width, 1000)
         self.assertEqual(variants[2].size, (variants[0].height, variants[0].width))
         self.assertEqual(variants[3].size, (variants[0].height, variants[0].width))
+        self.assertEqual(variants[4].size, (variants[0].width, variants[0].height))
 
 
 class BarcodeTests(TestCase):
@@ -719,3 +720,141 @@ class EnsureTrailerTests(TestCase):
             self.client.get(movie.get_absolute_url())
         self.assertTrue(spy.called)
         del Movie
+
+
+class AwardAndRatingTests(TestCase):
+    def test_filter_by_award(self):
+        palme = Award.objects.create(name="Palme d'Or")
+        oscar = Award.objects.create(name="Oscar")
+        winner = make_movie(title="Palme Winner", year=2001)
+        winner.awards.add(palme)
+        other = make_movie(title="Oscar Winner", year=2002)
+        other.awards.add(oscar)
+
+        response = self.client.get(reverse("catalog:list"), {"award": "palme-dor"})
+        self.assertContains(response, "Palme Winner")
+        self.assertNotContains(response, "Oscar Winner")
+
+    def test_filter_by_min_stars(self):
+        make_movie(title="Five Stars Film", personal_rating=5)
+        make_movie(title="Two Stars Film", personal_rating=2)
+
+        response = self.client.get(reverse("catalog:list"), {"min_stars": "4"})
+        self.assertContains(response, "Five Stars Film")
+        self.assertNotContains(response, "Two Stars Film")
+
+    def test_stars_shown_on_list_and_detail(self):
+        movie = make_movie(title="Rated Film", year=2001, personal_rating=4)
+        response = self.client.get(reverse("catalog:list"))
+        self.assertContains(response, "★★★★☆")
+        response = self.client.get(movie.get_absolute_url())
+        self.assertContains(response, "★★★★☆")
+
+    def test_star_display_filter(self):
+        from catalog.templatetags.catalog_extras import star_display
+
+        self.assertEqual(star_display(5), "★★★★★")
+        self.assertEqual(star_display(3), "★★★☆☆")
+        self.assertEqual(star_display(0), "☆☆☆☆☆")
+        self.assertEqual(star_display(None), "")
+        self.assertEqual(star_display(9), "★★★★★")
+
+    def test_award_max_value_validation(self):
+        from django.core.exceptions import ValidationError
+        from django.db import models as dj_models
+
+        field = Movie._meta.get_field("personal_rating")
+        with self.assertRaises(ValidationError):
+            field.clean(6, None)
+        field.clean(5, None)
+        del dj_models
+
+
+class AwardsParsingTests(TestCase):
+    def test_extract_awards(self):
+        from catalog.metadata import extract_awards
+
+        text = "Won 4 Oscars. Another 40 wins & 80 nominations."
+        self.assertEqual(extract_awards(text), ["Oscar"])
+        text = "Nominated for 1 Palme d'Or. 3 wins."
+        self.assertEqual(extract_awards(text), ["Palme d'Or"])
+        self.assertEqual(extract_awards(""), [])
+        self.assertEqual(extract_awards("No awards here."), [])
+
+    def test_save_movie_sets_awards(self):
+        from catalog.imports import save_movie
+
+        data = {
+            "title": "Award Film",
+            "year": 2001,
+            "rating": "PG",
+            "runtime": 100,
+            "director": "D",
+            "synopsis": "S",
+            "genres": ["Drama"],
+            "languages": ["French"],
+            "awards": ["César", "Oscar"],
+            "poster_url": "",
+        }
+        movie, created = save_movie(data, download=False)
+        self.assertTrue(created)
+        self.assertEqual(
+            set(movie.awards.values_list("name", flat=True)), {"César", "Oscar"}
+        )
+
+
+class ImportShelfTests(TestCase):
+    def test_shelf_candidates_from_text_filters_noise(self):
+        from catalog.management.commands.import_shelf import shelf_candidates_from_text
+
+        text = "\n".join(
+            [
+                "THE PLACE BEYOND THE PINES",
+                "DVD",
+                "541 DVD",
+                "10005215",
+                "MADMAX FURY ROAD",
+                " arte ",
+            ]
+        )
+        candidates = shelf_candidates_from_text(text)
+        self.assertIn("THE PLACE BEYOND THE PINES", candidates)
+        self.assertIn("MADMAX FURY ROAD", candidates)
+        self.assertNotIn("DVD", candidates)
+
+    def test_import_multiple_movies_from_one_photo(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_shelf as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        from urllib.parse import parse_qs, urlparse
+
+        def omdb_fetcher(url, timeout):
+            query = parse_qs(urlparse(url).query)["t"][0]
+            return (
+                b'{"Response":"True","Title":"' + query.encode() + b'","Year":"2001",'
+                b'"Rated":"PG","Runtime":"100 min","Genre":"Drama","Language":"French",'
+                b'"Director":"Someone","Plot":"A plot.","Poster":""}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "shelf1.jpg").touch()
+
+            with patch.object(
+                module,
+                "shelf_candidates",
+                lambda p, limit=25: ["Shelf Movie A", "Shelf Movie B"],
+            ), patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_shelf", tmp, api_key="testkey", yes=True, no_poster=True)
+
+        self.assertEqual(Movie.objects.filter(title__startswith="Shelf Movie").count(), 2)

@@ -1,5 +1,6 @@
 import re
 
+from django.core.validators import MaxValueValidator
 from django.db import models
 from django.urls import reverse
 
@@ -7,6 +8,24 @@ from django.urls import reverse
 class Genre(models.Model):
     name = models.CharField(max_length=80, unique=True)
     slug = models.SlugField(max_length=80, unique=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            from django.utils.text import slugify
+
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+
+
+class Award(models.Model):
+    name = models.CharField(max_length=120, unique=True)
+    slug = models.SlugField(max_length=120, unique=True)
 
     class Meta:
         ordering = ["name"]
@@ -64,6 +83,13 @@ class Movie(models.Model):
     genres = models.ManyToManyField(Genre, blank=True, related_name="movies")
     languages = models.ManyToManyField(
         Language, blank=True, related_name="spoken_in_movies"
+    )
+    awards = models.ManyToManyField(Award, blank=True, related_name="movies")
+    personal_rating = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="My own mark, from 0 to 5 stars",
+        validators=[MaxValueValidator(5)],
     )
     subtitles = models.ManyToManyField(
         Language, blank=True, related_name="subtitle_for_movies"

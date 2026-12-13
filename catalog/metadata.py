@@ -77,6 +77,7 @@ class OmdbProvider:
             "synopsis": data.get("Plot", "").strip(),
             "genres": split_csv(data.get("Genre")),
             "languages": split_csv(data.get("Language")),
+            "awards": extract_awards(data.get("Awards")),
             "poster_url": data.get("Poster", "").strip(),
         }
 
@@ -191,3 +192,29 @@ class TmdbProvider:
                 if pool:
                     return "https://www.youtube.com/watch?v=" + pool[0]["key"]
         return None
+
+
+KNOWN_AWARDS = (
+    "Oscar",
+    "Palme d'Or",
+    "Grand Prix",
+    "Prix du Jury",
+    "César",
+    "Golden Globe",
+    "Golden Lion",
+    "Golden Bear",
+    "BAFTA",
+    "Emmy",
+    "Goya",
+    "Lumières",
+)
+
+
+def extract_awards(awards_string):
+    """Find known award names in an OMDb 'Awards' string (or any text)."""
+    text = (awards_string or "").lower()
+    found = []
+    for award in KNOWN_AWARDS:
+        if award.lower() in text and award not in found:
+            found.append(award)
+    return found

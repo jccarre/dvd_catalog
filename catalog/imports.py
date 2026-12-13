@@ -94,6 +94,11 @@ def save_movie(data, download=True, barcode="", log=None):
     movie.genres.set(
         [Genre.objects.get_or_create(name=name)[0] for name in data["genres"]]
     )
+    from catalog.models import Award
+
+    movie.awards.set(
+        [Award.objects.get_or_create(name=name)[0] for name in data.get("awards", [])]
+    )
     movie.languages.set(
         [Language.objects.get_or_create(name=name)[0] for name in data["languages"]]
     )

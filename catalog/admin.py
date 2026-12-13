@@ -1,14 +1,20 @@
 from django.contrib import admin
 
-from .models import Genre, Language, Movie
+from .models import Award, Genre, Language, Movie
 
 
 @admin.register(Movie)
 class MovieAdmin(admin.ModelAdmin):
-    list_display = ("title", "year", "rating", "runtime", "location")
-    list_filter = ("genres", "rating", "languages", "subtitles")
+    list_display = ("title", "year", "rating", "personal_rating", "runtime", "location")
+    list_filter = ("genres", "awards", "rating", "languages", "subtitles")
     search_fields = ("title", "original_title", "director", "barcode")
-    filter_horizontal = ("genres", "languages", "subtitles")
+    filter_horizontal = ("genres", "languages", "subtitles", "awards")
+
+
+@admin.register(Award)
+class AwardAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug")
+    prepopulated_fields = {"slug": ("name",)}
 
 
 @admin.register(Genre)

@@ -62,14 +62,14 @@ def candidate_score(candidate):
     return (min(len(words), 2), len(candidate))
 
 
-def merge_candidates(candidate_lists):
+def merge_candidates(candidate_lists, limit=5):
     merged = []
     for candidates in candidate_lists:
         for candidate in candidates:
             if candidate not in merged:
                 merged.append(candidate)
     merged.sort(key=candidate_score, reverse=True)
-    return merged[:5]
+    return merged[:limit]
 
 
 def preprocess_image(path):
@@ -87,6 +87,7 @@ def preprocess_image(path):
         variants.append(top)
     variants.append(gray.rotate(90, expand=True))
     variants.append(gray.rotate(-90, expand=True))
+    variants.append(gray.rotate(180, expand=True))
     return variants
 
 

@@ -3,7 +3,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, render
 
 from .imports import ensure_trailer
-from .models import Genre, Language, Movie
+from .models import Award, Genre, Language, Movie
 
 
 def movie_list(request):
@@ -29,6 +29,17 @@ def movie_list(request):
     if language_slug:
         movies = movies.filter(languages__slug=language_slug)
 
+    award_slug = request.GET.get("award", "")
+    if award_slug:
+        movies = movies.filter(awards__slug=award_slug)
+
+    min_stars = request.GET.get("min_stars", "")
+    if min_stars:
+        try:
+            movies = movies.filter(personal_rating__gte=int(min_stars))
+        except ValueError:
+            pass
+
     subtitle_slug = request.GET.get("subtitles", "")
     if subtitle_slug:
         movies = movies.filter(subtitles__slug=subtitle_slug)
@@ -49,6 +60,8 @@ def movie_list(request):
         "rating": rating,
         "language": language_slug,
         "subtitles": subtitle_slug,
+        "award": award_slug,
+        "min_stars": min_stars,
         "sort": sort,
     }
     filters_urlencode = request.GET.copy()
@@ -61,6 +74,7 @@ def movie_list(request):
             "movies": movies.distinct(),
             "genres": Genre.objects.all(),
             "languages": Language.objects.all(),
+            "awards": Award.objects.all(),
             "ratings": Movie.Rating.choices,
             "active": active,
             "current_querystring": filters_urlencode.urlencode(),

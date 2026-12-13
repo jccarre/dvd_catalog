@@ -2,7 +2,7 @@ import csv
 
 from django.core.management.base import BaseCommand, CommandError
 
-from catalog.models import Genre, Language, Movie
+from catalog.models import Award, Genre, Language, Movie
 
 COLUMNS = {
     "title": "required",
@@ -12,6 +12,8 @@ COLUMNS = {
     "runtime": "optional, minutes",
     "director": "optional",
     "genres": "optional, separated by | e.g. Action|Thriller",
+    "awards": "optional, separated by | e.g. Oscar|César",
+    "personal_rating": "optional, 0 to 5",
     "languages": "optional, separated by |",
     "subtitles": "optional, separated by |",
     "synopsis": "optional",
@@ -83,6 +85,14 @@ class Command(BaseCommand):
                         "barcode": (row.get("barcode") or "").strip(),
                     }
 
+                    personal_rating = None
+                    if (row.get("personal_rating") or "").strip():
+                        try:
+                            personal_rating = min(int(row["personal_rating"]), 5)
+                        except ValueError:
+                            pass
+                    values["personal_rating"] = personal_rating
+
                     if options["dry_run"]:
                         created_count += 1
                         continue
@@ -103,6 +113,9 @@ class Command(BaseCommand):
                     )
                     movie.languages.set(
                         [Language.objects.get_or_create(name=l)[0] for l in split_list(row.get("languages") or "")]
+                    )
+                    movie.awards.set(
+                        [Award.objects.get_or_create(name=a)[0] for a in split_list(row.get("awards") or "")]
                     )
                     movie.subtitles.set(
                         [Language.objects.get_or_create(name=l)[0] for l in split_list(row.get("subtitles") or "")]
