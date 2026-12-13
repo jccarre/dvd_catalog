@@ -40,12 +40,29 @@ Three ways, all feeding the same database:
 
    ```
    title, original_title, year, rating, runtime, director,
-   genres, languages, subtitles, synopsis, poster_url, location, barcode
+   genres, languages, subtitles, awards, personal_rating,
+   synopsis, poster_url, trailer_url, location, barcode
    ```
 
-   Multi-value fields (`genres`, `languages`, `subtitles`) use `|` as the
-   separator, e.g. `Action|Thriller`. See `data/example_import.csv`.
-   `rating` is one of `G, PG, PG-13, R, NC-17, TV-MA, NR`.
+   Multi-value fields (`genres`, `languages`, `subtitles`, `awards`) use `|`
+   as the separator, e.g. `Action|Thriller` or `Oscar|César`. See
+   `data/example_import.csv`. `rating` is one of `G, PG, PG-13, R, NC-17,
+   TV-MA, NR`. `personal_rating` is 0 to 5.
+
+   **Title + year is enough**: add `--enrich` (with your OMDb key) and every
+   field you left empty is fetched from OMDb automatically — genres,
+   director, synopsis, poster, rating… CSV values are never overwritten:
+
+   ```bash
+   export OMDB_API_KEY="your-free-key"
+   python manage.py import_csv my_movies.csv --enrich
+   ```
+
+   ```csv
+   title,year,personal_rating
+   Mad Max: Fury Road,2015,5
+   Arrival,2016,4
+   ```
 
 3. **Photo-based import** — photograph each DVD cover, put the photos in a
    folder, then run:
@@ -63,9 +80,9 @@ Three ways, all feeding the same database:
       synopsis are filled in and the cover image is downloaded automatically.
 
    Useful flags: `--dry-run` (no save), `--yes` (accept first match without
-   asking), `--no-poster`, `--api-key ...`. Without `--yes` it asks before
-   saving each match. Adding the year to the file name strongly improves
-   matching, especially for remakes.
+   asking), `--no-poster`, `--api-key ...`, `--no-title-db`. Without `--yes`
+   it asks before saving each match. Adding the year to the file name
+   strongly improves matching, especially for remakes.
 
    OCR needs the Tesseract binary: `apt install tesseract-ocr` (Debian/Ubuntu),
    `brew install tesseract` (macOS), or the UB Mannheim installer (Windows).
@@ -76,6 +93,34 @@ Three ways, all feeding the same database:
    passes (full cover, contrast-enhanced, upscaled, top-third crop, sparse
    text mode) and merges the candidates, but very graphical logos may still
    be missed — use the barcode method below instead, it is much more reliable.
+
+## Local title database (strongly recommended)
+
+OCR sometimes reads "MADMAX FURY ROAD" or misses characters. To fix that
+*before* burning OMDb requests, put a local titles file at
+`data/imdb_titles.sqlite` (or set the `TITLE_DB_PATH` environment variable).
+Your file must be a SQLite database with a `titles` table:
+
+```sql
+CREATE TABLE titles (
+    tconst TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    normalized_title TEXT NOT NULL,
+    year INTEGER,
+    title_type TEXT NOT NULL,
+    source TEXT NOT NULL
+);
+```
+
+`import_shelf` and `import_photos` then fuzzy-match every OCR candidate
+against it (case/accents/space-insensitive, ~2 ms per lookup): bad candidates
+are filtered out and mangled ones are corrected — you see
+`OCR 'MADMAX FURY ROAD' → Mad Max: Fury Road (2015, 100% match)` and only the
+corrected titles reach OMDb. TV episodes are ignored.
+
+The first run builds a full-text search index inside the file (one-time, a
+couple of minutes for 12M+ rows; the file must be writable). Use
+`--no-title-db` to disable, `--title-db path.sqlite` to use another file.
 
 ## Shelf scan (one photo, many DVDs)
 
@@ -89,10 +134,11 @@ python manage.py import_shelf ~/Pictures/shelf --yes
 
 The command OCRs the photo in several orientations (spine text runs up or
 down, and some spines are upside down), builds a ranked list of title
-candidates (up to `--max-candidates`, default 25), then queries OMDb for each
+candidates (up to `--max-candidates`, default 25), corrects them against the
+local title database when available (see above), then queries OMDb for each
 and proposes every match: `Import this movie? [y/N]`. Answer `y` per title or
 use `--yes`. Same flags as the other commands (`--dry-run`, `--no-poster`,
-`--tmdb-key`).
+`--tmdb-key`, `--title-db`, `--no-title-db`).
 
 Tips: shoot the shelf straight-on, spine text as large as possible; small
 gaps between DVDs help; re-run on a photo any time — movies already in the

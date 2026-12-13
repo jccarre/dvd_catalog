@@ -1,7 +1,10 @@
 import csv
+import os
 
 from django.core.management.base import BaseCommand, CommandError
 
+from catalog.imports import CommandLogger, attach_trailer
+from catalog.metadata import OmdbProvider, TmdbProvider
 from catalog.models import Award, Genre, Language, Movie
 
 COLUMNS = {
@@ -36,11 +39,38 @@ class Command(BaseCommand):
         parser.add_argument(
             "--dry-run", action="store_true", help="Validate the file without saving"
         )
+        parser.add_argument(
+            "--enrich",
+            action="store_true",
+            help="Fill missing fields from OMDb (a CSV with just title and year works)",
+        )
+        parser.add_argument(
+            "--api-key",
+            default=None,
+            help="OMDb API key (defaults to the OMDB_API_KEY environment variable)",
+        )
+        parser.add_argument(
+            "--tmdb-key",
+            default=None,
+            help="TMDB API key for trailer lookup (defaults to TMDB_API_KEY env; optional)",
+        )
 
     def handle(self, *args, **options):
         path = options["csv_file"]
+        provider = tmdb = None
+        log = CommandLogger(self.stdout)
+        if options["enrich"]:
+            api_key = options["api_key"] or os.environ.get("OMDB_API_KEY")
+            if not api_key:
+                raise CommandError(
+                    "--enrich needs an OMDb API key: pass --api-key or set OMDB_API_KEY."
+                )
+            provider = OmdbProvider(api_key)
+            tmdb_key = options["tmdb_key"] or os.environ.get("TMDB_API_KEY")
+            tmdb = TmdbProvider(tmdb_key) if tmdb_key else None
         created_count = 0
         updated_count = 0
+        enriched_count = 0
         skipped = []
 
         try:
@@ -93,6 +123,21 @@ class Command(BaseCommand):
                             pass
                     values["personal_rating"] = personal_rating
 
+                    csv_genres = split_list(row.get("genres") or "")
+                    csv_languages = split_list(row.get("languages") or "")
+                    csv_awards = split_list(row.get("awards") or "")
+                    csv_subtitles = split_list(row.get("subtitles") or "")
+
+                    if provider:
+                        found = self.enrich_row(
+                            title, year, values, csv_genres, csv_languages, csv_awards, provider, tmdb, log
+                        )
+                        if found:
+                            enriched_count += 1
+                            csv_genres = csv_genres or found["genres"]
+                            csv_languages = csv_languages or found["languages"]
+                            csv_awards = csv_awards or found["awards"]
+
                     if options["dry_run"]:
                         created_count += 1
                         continue
@@ -109,16 +154,16 @@ class Command(BaseCommand):
                         updated_count += 1
 
                     movie.genres.set(
-                        [Genre.objects.get_or_create(name=g)[0] for g in split_list(row.get("genres") or "")]
+                        [Genre.objects.get_or_create(name=g)[0] for g in csv_genres]
                     )
                     movie.languages.set(
-                        [Language.objects.get_or_create(name=l)[0] for l in split_list(row.get("languages") or "")]
+                        [Language.objects.get_or_create(name=l)[0] for l in csv_languages]
                     )
                     movie.awards.set(
-                        [Award.objects.get_or_create(name=a)[0] for a in split_list(row.get("awards") or "")]
+                        [Award.objects.get_or_create(name=a)[0] for a in csv_awards]
                     )
                     movie.subtitles.set(
-                        [Language.objects.get_or_create(name=l)[0] for l in split_list(row.get("subtitles") or "")]
+                        [Language.objects.get_or_create(name=l)[0] for l in csv_subtitles]
                     )
                     movie.save()
         except FileNotFoundError:
@@ -133,6 +178,27 @@ class Command(BaseCommand):
         else:
             self.stdout.write(
                 self.style.SUCCESS(
-                    f"Done: {created_count} movies created, {updated_count} updated, {len(skipped)} skipped."
+                    f"Done: {created_count} movies created, {updated_count} updated, "
+                    f"{enriched_count} enriched from OMDb, {len(skipped)} skipped."
                 )
             )
+
+    def enrich_row(self, title, year, values, csv_genres, csv_languages, csv_awards, provider, tmdb, log):
+        try:
+            found = provider.search(title, year=year)
+        except RuntimeError as exc:
+            log.error(str(exc))
+            return None
+        if found is None:
+            log.warning(f"No OMDb match for {title!r}; imported with CSV data only.")
+            return None
+        log.write(
+            f"OMDb match for {title!r}: {found['title']} ({found['year']})"
+        )
+        for field in ("original_title", "rating", "runtime", "director", "synopsis", "poster_url"):
+            if not values.get(field) and found.get(field):
+                values[field] = found[field]
+        if not values.get("trailer_url") and tmdb:
+            attach_trailer(found, tmdb, log=log)
+            values["trailer_url"] = found.get("trailer_url", "")
+        return found

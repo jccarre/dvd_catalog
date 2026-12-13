@@ -71,5 +71,8 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "")
+TITLE_DB_PATH = os.environ.get(
+    "TITLE_DB_PATH", str(BASE_DIR / "data" / "imdb_titles.sqlite")
+)
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

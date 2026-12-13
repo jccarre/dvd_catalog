@@ -21,6 +21,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from catalog.barcodes import decode_barcodes
 from catalog.imports import CommandLogger, attach_trailer, save_movie, search_candidates
+from catalog.imports import CommandLogger, expand_candidates
 from catalog.metadata import OmdbProvider, TmdbProvider, UpcItemDbProvider
 from catalog.models import Movie
 
@@ -70,6 +71,17 @@ class Command(BaseCommand):
         parser.add_argument(
             "--no-poster", action="store_true", help="Do not download cover images"
         )
+        parser.add_argument(
+            "--title-db",
+            default=None,
+            help="SQLite titles file for local fuzzy matching of OCR fallback "
+            "(defaults to TITLE_DB_PATH / data/imdb_titles.sqlite)",
+        )
+        parser.add_argument(
+            "--no-title-db",
+            action="store_true",
+            help="Skip the local title database",
+        )
 
     def handle(self, *args, **options):
         api_key = options["api_key"] or os.environ.get("OMDB_API_KEY")
@@ -83,6 +95,7 @@ class Command(BaseCommand):
         tmdb_key = options["tmdb_key"] or os.environ.get("TMDB_API_KEY")
         tmdb = TmdbProvider(tmdb_key) if tmdb_key else None
         upc = UpcItemDbProvider()
+        store = self.load_title_store(options)
 
         items = []
         for code in options["codes"] or []:
@@ -128,7 +141,7 @@ class Command(BaseCommand):
             seen.add(code)
             self.stdout.write(self.style.MIGRATE_HEADING(f"\n=== EAN {code} ==="))
 
-            found = self.resolve(code, photo, omdb, upc, options)
+            found = self.resolve(code, photo, omdb, upc, options, store)
             if found is None:
                 failed += 1
                 continue
@@ -165,7 +178,21 @@ class Command(BaseCommand):
             )
         )
 
-    def resolve(self, code, photo, omdb, upc, options):
+    def load_title_store(self, options):
+        if options["no_title_db"]:
+            return None
+        from django.conf import settings
+
+        from catalog.titlestore import TitleStore
+
+        db_path = options["title_db"] or settings.TITLE_DB_PATH
+        if not os.path.exists(db_path):
+            return None
+        store = TitleStore(db_path)
+        store.ensure_index(CommandLogger(self.stdout))
+        return store
+
+    def resolve(self, code, photo, omdb, upc, options, store=None):
         candidates = []
 
         try:
@@ -204,7 +231,10 @@ class Command(BaseCommand):
             fresh = [c for c in ocr_list if c not in candidates]
             if fresh:
                 self.stdout.write(f"OCR candidates: {fresh}")
-                candidates.extend(fresh)
+                fresh = expand_candidates(
+                    fresh, store, log=CommandLogger(self.stdout)
+                )
+                candidates.extend(c for c in fresh if c not in candidates)
 
         if not candidates:
             self.stdout.write(

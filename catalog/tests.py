@@ -1,3 +1,5 @@
+import os
+
 from django.test import TestCase
 from django.urls import reverse
 
@@ -858,3 +860,279 @@ class ImportShelfTests(TestCase):
                 call_command("import_shelf", tmp, api_key="testkey", yes=True, no_poster=True)
 
         self.assertEqual(Movie.objects.filter(title__startswith="Shelf Movie").count(), 2)
+
+
+TITLE_DB_ROWS = [
+    ("tt0114369", "Se7en", "SE7EN", 1995, "movie", "imdb"),
+    ("tt0133093", "The Matrix", "THE MATRIX", 1999, "movie", "imdb"),
+    ("tt1392214", "Mad Max: Fury Road", "MAD MAX FURY ROAD", 2015, "movie", "imdb"),
+    ("tt0211915", "Am\u00e9lie", "AMELIE", 2001, "movie", "imdb"),
+    ("tt1817273", "The Place Beyond the Pines", "THE PLACE BEYOND THE PINES", 2012, "movie", "imdb"),
+    ("tt0114746", "Hercules", "HERCULES", 1997, "movie", "imdb"),
+    ("tt1267297", "Hercules", "HERCULES", 2014, "movie", "imdb"),
+    ("tt9999999", "Pines Episode", "PINES EPISODE", 2015, "tvEpisode", "imdb"),
+]
+
+
+def make_title_db(path):
+    import sqlite3
+
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE titles ("
+        "tconst TEXT PRIMARY KEY, title TEXT NOT NULL, "
+        "normalized_title TEXT NOT NULL, year INTEGER, "
+        "title_type TEXT NOT NULL, source TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX idx_titles_normalized ON titles(normalized_title)")
+    conn.execute("CREATE INDEX idx_titles_year ON titles(year)")
+    conn.executemany("INSERT INTO titles VALUES (?, ?, ?, ?, ?, ?)", TITLE_DB_ROWS)
+    conn.commit()
+    conn.close()
+    return path
+
+
+class TitleStoreTests(TestCase):
+    def setUp(self):
+        import tempfile
+
+        from catalog.titlestore import TitleStore
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = make_title_db(os.path.join(self.tmp.name, "titles.sqlite"))
+        self.store = TitleStore(self.path)
+
+    def test_missing_file_raises(self):
+        from catalog.titlestore import TitleStore
+
+        with self.assertRaises(FileNotFoundError):
+            TitleStore("/nonexistent/titles.sqlite")
+
+    def test_exact_lookup(self):
+        matches = self.store.lookup("THE PLACE BEYOND THE PINES")
+        self.assertEqual(matches[0]["title"], "The Place Beyond the Pines")
+        self.assertEqual(matches[0]["year"], 2012)
+        self.assertGreaterEqual(matches[0]["score"], 0.99)
+
+    def test_lookup_is_case_and_accent_insensitive(self):
+        matches = self.store.lookup("am\u00e9lie")
+        self.assertEqual(matches[0]["title"], "Am\u00e9lie")
+
+    def test_fuzzy_lookup_survives_missing_space(self):
+        matches = self.store.lookup("MADMAX FURY ROAD")
+        self.assertEqual(matches[0]["title"], "Mad Max: Fury Road")
+        self.assertGreaterEqual(matches[0]["score"], 0.99)
+
+    def test_fuzzy_lookup_survives_extra_word(self):
+        matches = self.store.lookup("MATRIX THE")
+        self.assertEqual(matches[0]["title"], "The Matrix")
+
+    def test_year_breaks_ties(self):
+        matches = self.store.lookup("Hercules", year=2014)
+        self.assertEqual(matches[0]["year"], 2014)
+
+    def test_tv_episodes_are_skipped(self):
+        self.assertEqual(self.store.lookup("PINES EPISODE"), [])
+
+    def test_junk_returns_nothing(self):
+        self.assertEqual(
+            self.store.lookup("fe SHPO RUDWUD OUI 1U0S SND NGN UONTI91040"), []
+        )
+
+    def test_short_junk_returns_nothing(self):
+        self.assertEqual(self.store.lookup("Caw"), [])
+
+
+class ExpandCandidatesTests(TestCase):
+    class FakeStore:
+        def lookup(self, text):
+            if "MADMAX" in text.upper():
+                return [
+                    {
+                        "tconst": "tt1392214",
+                        "title": "Mad Max: Fury Road",
+                        "year": 2015,
+                        "score": 0.97,
+                    }
+                ]
+            return []
+
+    def test_none_store_returns_raw_candidates(self):
+        from catalog.imports import expand_candidates
+
+        self.assertEqual(
+            expand_candidates(["Raw Candidate"], None), ["Raw Candidate"]
+        )
+
+    def test_strong_match_replaces_candidate(self):
+        from catalog.imports import expand_candidates
+
+        expanded = expand_candidates(
+            ["MADMAX FURY ROAD"], self.FakeStore(), per_candidate=1
+        )
+        self.assertEqual(expanded, ["Mad Max: Fury Road"])
+
+    def test_unmatched_candidate_is_kept(self):
+        from catalog.imports import expand_candidates
+
+        expanded = expand_candidates(
+            ["MADMAX FURY ROAD", "Totally Unknown Film"], self.FakeStore()
+        )
+        self.assertIn("Mad Max: Fury Road", expanded)
+        self.assertIn("Totally Unknown Film", expanded)
+
+    def test_store_error_falls_back_to_raw(self):
+        from catalog.imports import expand_candidates
+
+        class BrokenStore:
+            def lookup(self, text):
+                raise RuntimeError("boom")
+
+        expanded = expand_candidates(["Raw Candidate"], BrokenStore())
+        self.assertEqual(expanded, ["Raw Candidate"])
+
+
+class ShelfWithTitleStoreTests(TestCase):
+    def test_shelf_queries_go_through_local_title_db(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_shelf as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        queried = []
+
+        def omdb_fetcher(url, timeout):
+            from urllib.parse import parse_qs, urlparse
+
+            query = parse_qs(urlparse(url).query)["t"][0]
+            queried.append(query)
+            return (
+                b'{"Response":"True","Title":"' + query.encode() + b'","Year":"2015",'
+                b'"Rated":"R","Runtime":"120 min","Genre":"Action","Language":"English",'
+                b'"Director":"Someone","Plot":"A plot.","Poster":""}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = make_title_db(os.path.join(tmp, "titles.sqlite"))
+            (Path(tmp) / "shelf1.jpg").touch()
+
+            with patch.object(
+                module,
+                "shelf_candidates",
+                lambda p, limit=25: ["MADMAX FURY ROAD", "ZZZ QQQ MTV"],
+            ), patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command(
+                    "import_shelf",
+                    tmp,
+                    api_key="testkey",
+                    yes=True,
+                    no_poster=True,
+                    title_db=db_path,
+                )
+
+        self.assertIn("Mad Max: Fury Road", queried)
+        self.assertTrue(Movie.objects.filter(title="Mad Max: Fury Road").exists())
+
+
+class ImportCsvEnrichTests(TestCase):
+    def _write_csv(self, path, content):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def test_title_and_year_only_enriched_from_omdb(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Award, Genre, Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Enriched Movie","Year":"2001",'
+                b'"Rated":"PG","Runtime":"105 min","Genre":"Drama,Crime",'
+                b'"Language":"French","Director":"Enrich Director",'
+                b'"Plot":"A rich plot.","Awards":"Won 1 Oscar.","Poster":""}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = self._write_csv(
+                os.path.join(tmp, "movies.csv"), "title,year\nEnriched Movie,2001\n"
+            )
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_csv", csv_path, enrich=True, api_key="testkey")
+
+        movie = Movie.objects.get(title="Enriched Movie")
+        self.assertEqual(movie.year, 2001)
+        self.assertEqual(movie.director, "Enrich Director")
+        self.assertEqual(movie.runtime, 105)
+        self.assertEqual(movie.rating, "PG")
+        self.assertIn("Drama", movie.genres.values_list("name", flat=True))
+        self.assertIn("Oscar", movie.awards.values_list("name", flat=True))
+
+    def test_csv_values_are_never_overwritten(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Enriched Movie","Year":"2001",'
+                b'"Rated":"R","Runtime":"200 min","Genre":"Action",'
+                b'"Language":"English","Director":"Wrong Director",'
+                b'"Plot":"Wrong plot.","Poster":""}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = self._write_csv(
+                os.path.join(tmp, "movies.csv"),
+                "title,year,director\nEnriched Movie,2001,Right Director\n",
+            )
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_csv", csv_path, enrich=True, api_key="testkey")
+
+        movie = Movie.objects.get(title="Enriched Movie")
+        self.assertEqual(movie.director, "Right Director")
+
+    def test_enrich_requires_api_key(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import CommandError, call_command
+
+        from catalog.management.commands import import_csv as module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = self._write_csv(
+                os.path.join(tmp, "movies.csv"), "title,year\nSome Movie,2001\n"
+            )
+            with patch.dict(os.environ, {"OMDB_API_KEY": ""}):
+                with self.assertRaises(CommandError):
+                    call_command("import_csv", csv_path, enrich=True)

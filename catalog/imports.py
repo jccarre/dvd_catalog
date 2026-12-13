@@ -117,6 +117,43 @@ def save_movie(data, download=True, barcode="", log=None):
     return movie, created
 
 
+def expand_candidates(candidates, store, log=None, limit=None, per_candidate=3):
+    """Correct OCR candidates against the local title database.
+
+    Returns a merged, de-duplicated list of query titles. Strong store
+    matches replace the raw candidate; weaker ones keep it as a fallback
+    so OMDb still gets a chance at the original text.
+    """
+    if store is None:
+        return list(candidates)
+    expanded = []
+    for candidate in candidates:
+        try:
+            matches = store.lookup(candidate)
+        except Exception as exc:
+            if log:
+                log.warning(f"Title database lookup failed for {candidate!r}: {exc}")
+            matches = []
+        if not matches:
+            if candidate not in expanded:
+                expanded.append(candidate)
+            continue
+        if log:
+            top = matches[0]
+            log.write(
+                f"OCR {candidate!r} \u2192 {top['title']} ({top['year']}, "
+                f"{top['score']:.0%} match)"
+            )
+        for match in matches[:per_candidate]:
+            if match["title"] not in expanded:
+                expanded.append(match["title"])
+        if matches[0]["score"] < 0.95 and candidate not in expanded:
+            expanded.append(candidate)
+        if limit and len(expanded) >= limit:
+            break
+    return expanded[:limit] if limit else expanded
+
+
 def attach_trailer(data, tmdb, log=None):
     """Fetch a YouTube trailer URL from TMDB and add it to the movie data."""
     try:

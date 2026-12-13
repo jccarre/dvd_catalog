@@ -15,7 +15,7 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from catalog.imports import CommandLogger, attach_trailer, save_movie
+from catalog.imports import CommandLogger, attach_trailer, expand_candidates, save_movie
 from catalog.management.commands.import_photos import (
     OCR_NOISE_PATTERN,
     merge_candidates,
@@ -23,6 +23,7 @@ from catalog.management.commands.import_photos import (
 )
 from catalog.metadata import OmdbProvider, TmdbProvider
 from catalog.models import Movie
+from catalog.titlestore import TitleStore
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
@@ -96,6 +97,17 @@ class Command(BaseCommand):
         parser.add_argument(
             "--no-poster", action="store_true", help="Do not download cover images"
         )
+        parser.add_argument(
+            "--title-db",
+            default=None,
+            help="SQLite titles file for local fuzzy matching "
+            "(defaults to TITLE_DB_PATH / data/imdb_titles.sqlite)",
+        )
+        parser.add_argument(
+            "--no-title-db",
+            action="store_true",
+            help="Skip the local title database and query OMDb with raw OCR text",
+        )
 
     def handle(self, *args, **options):
         import pytesseract  # fail fast with a clear error if missing
@@ -122,6 +134,19 @@ class Command(BaseCommand):
         tmdb_key = options["tmdb_key"] or os.environ.get("TMDB_API_KEY")
         tmdb = TmdbProvider(tmdb_key) if tmdb_key else None
         log = CommandLogger(self.stdout)
+        store = None
+        if not options["no_title_db"]:
+            from django.conf import settings
+
+            db_path = options["title_db"] or settings.TITLE_DB_PATH
+            if os.path.exists(db_path):
+                store = TitleStore(db_path)
+                store.ensure_index(log)
+            else:
+                log.warning(
+                    f"Title database not found at {db_path} \u2014 OCR candidates "
+                    "will be sent to OMDb unchanged. See README (local title database)."
+                )
 
         imported = matched = no_match = 0
 
@@ -136,7 +161,14 @@ class Command(BaseCommand):
                 )
 
             self.stdout.write(f"{len(candidates)} title candidates found.")
-            for candidate in candidates:
+            queries = expand_candidates(
+                candidates, store, log=log, limit=options["max_candidates"] * 2
+            )
+            if store:
+                self.stdout.write(
+                    f"{len(queries)} search queries after local title matching."
+                )
+            for candidate in queries:
                 self.stdout.write(self.style.MIGRATE_HEADING(f"\n--- {candidate!r}"))
                 try:
                     found = provider.search(candidate)
