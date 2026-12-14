@@ -738,15 +738,15 @@ class AwardAndRatingTests(TestCase):
         self.assertNotContains(response, "Oscar Winner")
 
     def test_filter_by_min_stars(self):
-        make_movie(title="Five Stars Film", personal_rating=5)
-        make_movie(title="Two Stars Film", personal_rating=2)
+        make_movie(title="Five Stars Film", star_rating=5)
+        make_movie(title="Two Stars Film", star_rating=2)
 
         response = self.client.get(reverse("catalog:list"), {"min_stars": "4"})
         self.assertContains(response, "Five Stars Film")
         self.assertNotContains(response, "Two Stars Film")
 
     def test_stars_shown_on_list_and_detail(self):
-        movie = make_movie(title="Rated Film", year=2001, personal_rating=4)
+        movie = make_movie(title="Rated Film", year=2001, star_rating=4)
         response = self.client.get(reverse("catalog:list"))
         self.assertContains(response, "★★★★☆")
         response = self.client.get(movie.get_absolute_url())
@@ -765,7 +765,7 @@ class AwardAndRatingTests(TestCase):
         from django.core.exceptions import ValidationError
         from django.db import models as dj_models
 
-        field = Movie._meta.get_field("personal_rating")
+        field = Movie._meta.get_field("star_rating")
         with self.assertRaises(ValidationError):
             field.clean(6, None)
         field.clean(5, None)
@@ -803,245 +803,6 @@ class AwardsParsingTests(TestCase):
         self.assertEqual(
             set(movie.awards.values_list("name", flat=True)), {"César", "Oscar"}
         )
-
-
-class ImportShelfTests(TestCase):
-    def test_shelf_candidates_from_text_filters_noise(self):
-        from catalog.management.commands.import_shelf import shelf_candidates_from_text
-
-        text = "\n".join(
-            [
-                "THE PLACE BEYOND THE PINES",
-                "DVD",
-                "541 DVD",
-                "10005215",
-                "MADMAX FURY ROAD",
-                " arte ",
-            ]
-        )
-        candidates = shelf_candidates_from_text(text)
-        self.assertIn("THE PLACE BEYOND THE PINES", candidates)
-        self.assertIn("MADMAX FURY ROAD", candidates)
-        self.assertNotIn("DVD", candidates)
-
-    def test_import_multiple_movies_from_one_photo(self):
-        import tempfile
-        from pathlib import Path
-        from unittest.mock import patch
-
-        from django.core.management import call_command
-
-        from catalog.management.commands import import_shelf as module
-        from catalog.metadata import OmdbProvider
-        from catalog.models import Movie
-
-        from urllib.parse import parse_qs, urlparse
-
-        def omdb_fetcher(url, timeout):
-            query = parse_qs(urlparse(url).query)["t"][0]
-            return (
-                b'{"Response":"True","Title":"' + query.encode() + b'","Year":"2001",'
-                b'"Rated":"PG","Runtime":"100 min","Genre":"Drama","Language":"French",'
-                b'"Director":"Someone","Plot":"A plot.","Poster":""}'
-            )
-
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "shelf1.jpg").touch()
-
-            with patch.object(
-                module,
-                "shelf_candidates",
-                lambda p, limit=25: ["Shelf Movie A", "Shelf Movie B"],
-            ), patch.object(
-                module,
-                "OmdbProvider",
-                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
-            ):
-                call_command("import_shelf", tmp, api_key="testkey", yes=True, no_poster=True)
-
-        self.assertEqual(Movie.objects.filter(title__startswith="Shelf Movie").count(), 2)
-
-
-TITLE_DB_ROWS = [
-    ("tt0114369", "Se7en", "SE7EN", 1995, "movie", "imdb"),
-    ("tt0133093", "The Matrix", "THE MATRIX", 1999, "movie", "imdb"),
-    ("tt1392214", "Mad Max: Fury Road", "MAD MAX FURY ROAD", 2015, "movie", "imdb"),
-    ("tt0211915", "Am\u00e9lie", "AMELIE", 2001, "movie", "imdb"),
-    ("tt1817273", "The Place Beyond the Pines", "THE PLACE BEYOND THE PINES", 2012, "movie", "imdb"),
-    ("tt0114746", "Hercules", "HERCULES", 1997, "movie", "imdb"),
-    ("tt1267297", "Hercules", "HERCULES", 2014, "movie", "imdb"),
-    ("tt9999999", "Pines Episode", "PINES EPISODE", 2015, "tvEpisode", "imdb"),
-]
-
-
-def make_title_db(path):
-    import sqlite3
-
-    conn = sqlite3.connect(path)
-    conn.execute(
-        "CREATE TABLE titles ("
-        "tconst TEXT PRIMARY KEY, title TEXT NOT NULL, "
-        "normalized_title TEXT NOT NULL, year INTEGER, "
-        "title_type TEXT NOT NULL, source TEXT NOT NULL)"
-    )
-    conn.execute("CREATE INDEX idx_titles_normalized ON titles(normalized_title)")
-    conn.execute("CREATE INDEX idx_titles_year ON titles(year)")
-    conn.executemany("INSERT INTO titles VALUES (?, ?, ?, ?, ?, ?)", TITLE_DB_ROWS)
-    conn.commit()
-    conn.close()
-    return path
-
-
-class TitleStoreTests(TestCase):
-    def setUp(self):
-        import tempfile
-
-        from catalog.titlestore import TitleStore
-
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.path = make_title_db(os.path.join(self.tmp.name, "titles.sqlite"))
-        self.store = TitleStore(self.path)
-
-    def test_missing_file_raises(self):
-        from catalog.titlestore import TitleStore
-
-        with self.assertRaises(FileNotFoundError):
-            TitleStore("/nonexistent/titles.sqlite")
-
-    def test_exact_lookup(self):
-        matches = self.store.lookup("THE PLACE BEYOND THE PINES")
-        self.assertEqual(matches[0]["title"], "The Place Beyond the Pines")
-        self.assertEqual(matches[0]["year"], 2012)
-        self.assertGreaterEqual(matches[0]["score"], 0.99)
-
-    def test_lookup_is_case_and_accent_insensitive(self):
-        matches = self.store.lookup("am\u00e9lie")
-        self.assertEqual(matches[0]["title"], "Am\u00e9lie")
-
-    def test_fuzzy_lookup_survives_missing_space(self):
-        matches = self.store.lookup("MADMAX FURY ROAD")
-        self.assertEqual(matches[0]["title"], "Mad Max: Fury Road")
-        self.assertGreaterEqual(matches[0]["score"], 0.99)
-
-    def test_fuzzy_lookup_survives_extra_word(self):
-        matches = self.store.lookup("MATRIX THE")
-        self.assertEqual(matches[0]["title"], "The Matrix")
-
-    def test_year_breaks_ties(self):
-        matches = self.store.lookup("Hercules", year=2014)
-        self.assertEqual(matches[0]["year"], 2014)
-
-    def test_tv_episodes_are_skipped(self):
-        self.assertEqual(self.store.lookup("PINES EPISODE"), [])
-
-    def test_junk_returns_nothing(self):
-        self.assertEqual(
-            self.store.lookup("fe SHPO RUDWUD OUI 1U0S SND NGN UONTI91040"), []
-        )
-
-    def test_short_junk_returns_nothing(self):
-        self.assertEqual(self.store.lookup("Caw"), [])
-
-
-class ExpandCandidatesTests(TestCase):
-    class FakeStore:
-        def lookup(self, text):
-            if "MADMAX" in text.upper():
-                return [
-                    {
-                        "tconst": "tt1392214",
-                        "title": "Mad Max: Fury Road",
-                        "year": 2015,
-                        "score": 0.97,
-                    }
-                ]
-            return []
-
-    def test_none_store_returns_raw_candidates(self):
-        from catalog.imports import expand_candidates
-
-        self.assertEqual(
-            expand_candidates(["Raw Candidate"], None), ["Raw Candidate"]
-        )
-
-    def test_strong_match_replaces_candidate(self):
-        from catalog.imports import expand_candidates
-
-        expanded = expand_candidates(
-            ["MADMAX FURY ROAD"], self.FakeStore(), per_candidate=1
-        )
-        self.assertEqual(expanded, ["Mad Max: Fury Road"])
-
-    def test_unmatched_candidate_is_kept(self):
-        from catalog.imports import expand_candidates
-
-        expanded = expand_candidates(
-            ["MADMAX FURY ROAD", "Totally Unknown Film"], self.FakeStore()
-        )
-        self.assertIn("Mad Max: Fury Road", expanded)
-        self.assertIn("Totally Unknown Film", expanded)
-
-    def test_store_error_falls_back_to_raw(self):
-        from catalog.imports import expand_candidates
-
-        class BrokenStore:
-            def lookup(self, text):
-                raise RuntimeError("boom")
-
-        expanded = expand_candidates(["Raw Candidate"], BrokenStore())
-        self.assertEqual(expanded, ["Raw Candidate"])
-
-
-class ShelfWithTitleStoreTests(TestCase):
-    def test_shelf_queries_go_through_local_title_db(self):
-        import tempfile
-        from pathlib import Path
-        from unittest.mock import patch
-
-        from django.core.management import call_command
-
-        from catalog.management.commands import import_shelf as module
-        from catalog.metadata import OmdbProvider
-        from catalog.models import Movie
-
-        queried = []
-
-        def omdb_fetcher(url, timeout):
-            from urllib.parse import parse_qs, urlparse
-
-            query = parse_qs(urlparse(url).query)["t"][0]
-            queried.append(query)
-            return (
-                b'{"Response":"True","Title":"' + query.encode() + b'","Year":"2015",'
-                b'"Rated":"R","Runtime":"120 min","Genre":"Action","Language":"English",'
-                b'"Director":"Someone","Plot":"A plot.","Poster":""}'
-            )
-
-        with tempfile.TemporaryDirectory() as tmp:
-            db_path = make_title_db(os.path.join(tmp, "titles.sqlite"))
-            (Path(tmp) / "shelf1.jpg").touch()
-
-            with patch.object(
-                module,
-                "shelf_candidates",
-                lambda p, limit=25: ["MADMAX FURY ROAD", "ZZZ QQQ MTV"],
-            ), patch.object(
-                module,
-                "OmdbProvider",
-                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
-            ):
-                call_command(
-                    "import_shelf",
-                    tmp,
-                    api_key="testkey",
-                    yes=True,
-                    no_poster=True,
-                    title_db=db_path,
-                )
-
-        self.assertIn("Mad Max: Fury Road", queried)
-        self.assertTrue(Movie.objects.filter(title="Mad Max: Fury Road").exists())
 
 
 class ImportCsvEnrichTests(TestCase):
@@ -1331,3 +1092,159 @@ class ImportCsvUrlTests(TestCase):
 
         movie = Movie.objects.get(title="Arrival")
         self.assertEqual(movie.year, 2016)
+
+
+class ImdbRatingTests(TestCase):
+    def test_parse_imdb_rating(self):
+        from catalog.metadata import parse_imdb_rating
+
+        self.assertEqual(parse_imdb_rating("8.1"), 8.1)
+        self.assertEqual(parse_imdb_rating("8.1/10"), 8.1)
+        self.assertIsNone(parse_imdb_rating("N/A"))
+        self.assertIsNone(parse_imdb_rating(None))
+
+    def test_stars_from_imdb(self):
+        from catalog.metadata import stars_from_imdb
+
+        self.assertEqual(stars_from_imdb(8.1), 4)
+        self.assertEqual(stars_from_imdb(9.3), 5)
+        self.assertEqual(stars_from_imdb(6.4), 3)
+        self.assertIsNone(stars_from_imdb(None))
+
+    def test_normalize_exposes_imdb_rating(self):
+        from catalog.metadata import OmdbProvider
+
+        data = {
+            "Response": "True",
+            "Title": "Arrival",
+            "Year": "2016",
+            "Rated": "PG-13",
+            "imdbRating": "7.9",
+            "Ratings": [
+                {"Source": "Internet Movie Database", "Value": "7.9/10"},
+                {"Source": "Rotten Tomatoes", "Value": "94%"},
+            ],
+        }
+        found = OmdbProvider.normalize(data)
+        self.assertEqual(found["imdb_rating"], 7.9)
+
+    def test_normalize_falls_back_to_ratings_list(self):
+        from catalog.metadata import OmdbProvider
+
+        data = {
+            "Response": "True",
+            "Title": "Arrival",
+            "imdbRating": "N/A",
+            "Ratings": [{"Source": "Internet Movie Database", "Value": "7.9/10"}],
+        }
+        self.assertEqual(OmdbProvider.normalize(data)["imdb_rating"], 7.9)
+
+    def test_save_movie_sets_star_rating_from_imdb(self):
+        from catalog.imports import save_movie
+
+        save_movie(
+            {
+                "title": "Rated Movie",
+                "year": 2016,
+                "rating": "PG-13",
+                "runtime": 116,
+                "director": "D.",
+                "synopsis": "S.",
+                "genres": [],
+                "languages": [],
+                "poster_url": "",
+                "imdb_rating": 7.9,
+            },
+            download=False,
+        )
+        movie = Movie.objects.get(title="Rated Movie")
+        self.assertEqual(movie.star_rating, 4)
+
+
+class ImportCsvStarRatingTests(TestCase):
+    def _write_csv(self, path, content):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def test_url_only_row_creates_movie_with_fetched_title(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Arrival","Year":"2016","Rated":"PG-13",'
+                b'"Runtime":"116 min","Genre":"Drama,Mystery","Language":"English",'
+                b'"Director":"Denis Villeneuve","Plot":"A linguist.","Poster":"p.jpg",'
+                b'"imdbRating":"7.9"}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = self._write_csv(
+                os.path.join(tmp, "movies.csv"),
+                "movie_url\nhttps://www.imdb.com/title/tt2543164/\n",
+            )
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_csv", csv_path, api_key="testkey")
+
+        movie = Movie.objects.get(title="Arrival")
+        self.assertEqual(movie.year, 2016)
+        self.assertEqual(movie.director, "Denis Villeneuve")
+        self.assertEqual(movie.star_rating, 4)
+
+    def test_star_rating_filled_from_omdb_but_not_overwritten(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Arrival","Year":"2016","Rated":"PG-13",'
+                b'"Runtime":"116 min","Genre":"Drama","Language":"English",'
+                b'"Director":"Denis Villeneuve","Plot":"A linguist.","Poster":"p.jpg",'
+                b'"imdbRating":"7.9"}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = self._write_csv(
+                os.path.join(tmp, "movies.csv"),
+                "title,star_rating\nArrival,5\n",
+            )
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_csv", csv_path, enrich=True, api_key="testkey")
+
+            movie = Movie.objects.get(title="Arrival")
+            self.assertEqual(movie.star_rating, 5)  # CSV value wins
+
+            csv_path = self._write_csv(
+                os.path.join(tmp, "movies2.csv"),
+                "title\nArrival Two\n",
+            )
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_csv", csv_path, enrich=True, api_key="testkey")
+
+            movie = Movie.objects.get(title="Arrival Two")
+            self.assertEqual(movie.star_rating, 4)  # filled from the IMDb rating

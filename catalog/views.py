@@ -36,7 +36,7 @@ def movie_list(request):
     min_stars = request.GET.get("min_stars", "")
     if min_stars:
         try:
-            movies = movies.filter(personal_rating__gte=int(min_stars))
+            movies = movies.filter(star_rating__gte=int(min_stars))
         except ValueError:
             pass
 

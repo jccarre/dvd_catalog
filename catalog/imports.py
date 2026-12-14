@@ -2,6 +2,7 @@
 
 from django.core.files.base import ContentFile
 
+from catalog.metadata import stars_from_imdb
 from catalog.models import Genre, Language, Movie
 
 
@@ -74,22 +75,28 @@ def search_candidates(provider, candidates, auto_accept=False, log=None):
 
 
 def save_movie(data, download=True, barcode="", log=None):
+    stars = stars_from_imdb(data.get("imdb_rating"))
+    defaults = {
+        "rating": data["rating"],
+        "runtime": data["runtime"],
+        "director": data["director"],
+        "synopsis": data["synopsis"],
+        "poster_url": data["poster_url"],
+        "trailer_url": data.get("trailer_url", ""),
+    }
+    if stars is not None:
+        defaults["star_rating"] = stars
     movie, created = Movie.objects.get_or_create(
         title=data["title"],
         year=data["year"],
-        defaults={
-            "rating": data["rating"],
-            "runtime": data["runtime"],
-            "director": data["director"],
-            "synopsis": data["synopsis"],
-            "poster_url": data["poster_url"],
-            "trailer_url": data.get("trailer_url", ""),
-        },
+        defaults=defaults,
     )
     if not created:
         for field in ("rating", "runtime", "director", "synopsis", "poster_url", "trailer_url"):
             if data.get(field) and not getattr(movie, field):
                 setattr(movie, field, data[field])
+        if stars is not None and not movie.star_rating:
+            movie.star_rating = stars
 
     movie.genres.set(
         [Genre.objects.get_or_create(name=name)[0] for name in data["genres"]]

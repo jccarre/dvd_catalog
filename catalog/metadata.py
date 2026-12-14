@@ -104,10 +104,17 @@ class OmdbProvider:
         match = re.match(r"(\d{4})", str(data.get("Year", "")))
         if match:
             year = int(match.group(1))
+        imdb_rating = parse_imdb_rating(data.get("imdbRating"))
+        if imdb_rating is None:
+            for source in data.get("Ratings") or []:
+                if source.get("Source") == "Internet Movie Database":
+                    imdb_rating = parse_imdb_rating(source.get("Value"))
+                    break
         return {
             "title": data.get("Title", "").strip(),
             "year": year,
             "rating": map_rating(data.get("Rated")),
+            "imdb_rating": imdb_rating,
             "runtime": parse_runtime(data.get("Runtime")),
             "director": data.get("Director", "").strip(),
             "synopsis": data.get("Plot", "").strip(),
@@ -323,6 +330,23 @@ KNOWN_AWARDS = (
     "Goya",
     "Lumières",
 )
+
+
+def parse_imdb_rating(value):
+    """Parse an IMDb rating like 8.1, "8.1/10" or "N/A" into a float."""
+    if value in (None, "", "N/A"):
+        return None
+    try:
+        return float(str(value).split("/")[0])
+    except ValueError:
+        return None
+
+
+def stars_from_imdb(rating):
+    """Convert an IMDb /10 rating to the 0-5 star scale used in the catalog."""
+    if not rating:
+        return None
+    return max(0, min(5, int(round(float(rating) / 2))))
 
 
 def extract_awards(awards_string):

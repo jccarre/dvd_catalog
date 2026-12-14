@@ -85,10 +85,10 @@ class Movie(models.Model):
         Language, blank=True, related_name="spoken_in_movies"
     )
     awards = models.ManyToManyField(Award, blank=True, related_name="movies")
-    personal_rating = models.PositiveSmallIntegerField(
+    star_rating = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
-        help_text="My own mark, from 0 to 5 stars",
+        help_text="Rating from 0 to 5 stars (filled from the IMDb rating on import)",
         validators=[MaxValueValidator(5)],
     )
     subtitles = models.ManyToManyField(

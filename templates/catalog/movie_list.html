@@ -61,7 +61,7 @@
       </fieldset>
 
       <fieldset>
-        <legend>My rating</legend>
+        <legend>Minimum rating</legend>
         <select name="min_stars">
           <option value="">Any mark</option>
           <option value="5" {% if active.min_stars == '5' %}selected{% endif %}>★★★★★ (5)</option>
@@ -120,8 +120,8 @@
                   <span class="chip">{{ genre.name }}</span>
                 {% endfor %}
               </p>
-              {% if movie.personal_rating %}
-                <p class="stars" title="My rating: {{ movie.personal_rating }}/5">{{ movie.personal_rating|star_display }}</p>
+              {% if movie.star_rating %}
+                <p class="stars" title="Rating: {{ movie.star_rating }}/5">{{ movie.star_rating|star_display }}</p>
               {% endif %}
             </div>
           </a>

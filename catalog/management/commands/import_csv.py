@@ -9,7 +9,7 @@ from catalog.metadata import OmdbProvider, TmdbProvider, movie_id_from_url
 from catalog.models import Award, Genre, Language, Movie
 
 COLUMNS = {
-    "title": "required",
+    "title": "required unless movie_url is given",
     "original_title": "optional",
     "year": "optional",
     "rating": "optional (G, PG, PG-13, R, NC-17, TV-MA, NR)",
@@ -17,13 +17,13 @@ COLUMNS = {
     "director": "optional",
     "genres": "optional, separated by | e.g. Action|Thriller",
     "awards": "optional, separated by | e.g. Oscar|César",
-    "personal_rating": "optional, 0 to 5",
+    "star_rating": "optional, 0 to 5 (filled from the IMDb rating when omitted)",
     "languages": "optional, separated by |",
     "subtitles": "optional, separated by |",
     "synopsis": "optional",
     "poster_url": "optional",
     "trailer_url": "optional, YouTube URL of the trailer",
-    "movie_url": "optional, IMDb or TMDB movie URL - data is fetched from it with --enrich",
+    "movie_url": "optional, IMDb or TMDB movie URL - everything else is fetched from it with --enrich",
     "location": "optional",
     "barcode": "optional",
 }
@@ -61,15 +61,28 @@ class Command(BaseCommand):
         path = options["csv_file"]
         provider = tmdb = None
         log = CommandLogger(self.stdout)
+
+        def get_provider():
+            nonlocal provider
+            if provider is None:
+                api_key = options["api_key"] or os.environ.get("OMDB_API_KEY")
+                if not api_key:
+                    raise CommandError(
+                        "Fetching data (movie_url / --enrich) needs an OMDb API "
+                        "key: pass --api-key or set OMDB_API_KEY."
+                    )
+                provider = OmdbProvider(api_key)
+            return provider
+
+        def get_tmdb():
+            nonlocal tmdb
+            if tmdb is None:
+                tmdb_key = options["tmdb_key"] or os.environ.get("TMDB_API_KEY")
+                tmdb = TmdbProvider(tmdb_key) if tmdb_key else None
+            return tmdb
+
         if options["enrich"]:
-            api_key = options["api_key"] or os.environ.get("OMDB_API_KEY")
-            if not api_key:
-                raise CommandError(
-                    "--enrich needs an OMDb API key: pass --api-key or set OMDB_API_KEY."
-                )
-            provider = OmdbProvider(api_key)
-            tmdb_key = options["tmdb_key"] or os.environ.get("TMDB_API_KEY")
-            tmdb = TmdbProvider(tmdb_key) if tmdb_key else None
+            get_provider()  # fail fast on a missing key
         created_count = 0
         updated_count = 0
         enriched_count = 0
@@ -78,17 +91,18 @@ class Command(BaseCommand):
         try:
             with open(path, newline="", encoding="utf-8-sig") as handle:
                 reader = csv.DictReader(handle)
-                if not reader.fieldnames or "title" not in reader.fieldnames:
+                if not reader.fieldnames or (
+                    "title" not in reader.fieldnames
+                    and "movie_url" not in reader.fieldnames
+                ):
                     raise CommandError(
-                        "The CSV must have a header row including a 'title' column. "
+                        "The CSV must have a header row including a 'title' or "
+                        "'movie_url' column. "
                         f"Expected columns: {', '.join(COLUMNS)}"
                     )
 
                 for line_number, row in enumerate(reader, start=2):
                     title = (row.get("title") or "").strip()
-                    if not title:
-                        skipped.append(line_number)
-                        continue
 
                     year = None
                     if (row.get("year") or "").strip():
@@ -123,36 +137,52 @@ class Command(BaseCommand):
                             f"Line {line_number}: could not read an IMDb/TMDB id "
                             f"from {movie_url!r}; using the title search instead."
                         )
+                    if not title and ref is None:
+                        skipped.append(line_number)
+                        continue
 
-                    personal_rating = None
-                    if (row.get("personal_rating") or "").strip():
+                    star_rating = None
+                    if (row.get("star_rating") or "").strip():
                         try:
-                            personal_rating = min(int(row["personal_rating"]), 5)
+                            star_rating = min(int(row["star_rating"]), 5)
                         except ValueError:
                             pass
-                    values["personal_rating"] = personal_rating
+                    values["star_rating"] = star_rating
 
                     csv_genres = split_list(row.get("genres") or "")
                     csv_languages = split_list(row.get("languages") or "")
                     csv_awards = split_list(row.get("awards") or "")
                     csv_subtitles = split_list(row.get("subtitles") or "")
 
-                    if ref and provider is None:
-                        log.warning(
-                            f"Line {line_number}: {title!r} has a movie_url but --enrich "
-                            "is not set - add --enrich (and an API key) to fetch its data."
-                        )
-                    if provider and ref:
-                        found = self.fetch_by_ref(ref, provider, tmdb, log)
+                    found = None
+                    if ref:
+                        if options["enrich"] or not title:
+                            found = self.fetch_by_ref(
+                                ref, get_provider(), get_tmdb(), log
+                            )
+                        elif movie_url:
+                            log.warning(
+                                f"Line {line_number}: {title!r} has a movie_url but "
+                                "--enrich is not set - add --enrich to fetch its data."
+                            )
                     elif provider:
                         found = self.enrich_row(
-                            title, year, values, csv_genres, csv_languages, csv_awards, provider, tmdb, log
+                            title, year, values, csv_genres, csv_languages, csv_awards, provider, get_tmdb(), log
                         )
-                    else:
-                        found = None
+
+                    if found and not title:
+                        title = (found.get("title") or "").strip()
+                        if not title:
+                            log.warning(
+                                f"Line {line_number}: no title in the fetched data; "
+                                "row skipped."
+                            )
+                            skipped.append(line_number)
+                            continue
+
                     if found:
-                        if tmdb and not found.get("trailer_url") and not values.get("trailer_url"):
-                            attach_trailer(found, tmdb, log=log)
+                        if get_tmdb() and not found.get("trailer_url") and not values.get("trailer_url"):
+                            attach_trailer(found, get_tmdb(), log=log)
                         self.fill_values(found, values)
                         enriched_count += 1
                         if year is None and found.get("year"):
@@ -243,9 +273,13 @@ class Command(BaseCommand):
         return found
 
     def fill_values(self, found, values):
+        from catalog.metadata import stars_from_imdb
+
         for field in (
             "original_title", "rating", "runtime", "director",
             "synopsis", "poster_url", "trailer_url",
         ):
             if not values.get(field) and found.get(field):
                 values[field] = found[field]
+        if not values.get("star_rating") and found.get("imdb_rating"):
+            values["star_rating"] = stars_from_imdb(found["imdb_rating"])

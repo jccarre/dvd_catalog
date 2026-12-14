@@ -3,14 +3,14 @@
 A small Django website that works like a streaming platform, but only for the
 DVDs you actually own. Browse your collection as a poster grid, and filter by
 **genre**, **age rating**, **spoken language**, **subtitles**, **award**
-(Oscar, Palme d'Or, César…), or **your own star rating**, plus free-text
+(Oscar, Palme d'Or, César…), or **star rating**, plus free-text
 search; sort by title, year, or recently added.
 
-Your personal mark (0–5 stars) and awards are editable per movie in the
-admin (or the CSV columns `personal_rating` and `awards`, the latter with
-`|` separators). Awards are also detected automatically from OMDb data at
-import time (Oscar, Palme d'Or, César, Golden Globes, BAFTA, Golden Lion,
-Golden Bear…).
+The star rating (0–5) is filled automatically from the IMDb rating of the
+OMDb `Ratings` data at import time (8.1/10 → ★★★★☆). Awards are detected
+automatically too (Oscar, Palme d'Or, César, Golden Globes, BAFTA, Golden
+Lion, Golden Bear…). Both stay editable per movie in the admin (or the CSV
+columns `star_rating` and `awards`, the latter with `|` separators).
 
 ## Quick start
 
@@ -40,18 +40,19 @@ Three ways, all feeding the same database:
 
    ```
    title, original_title, year, rating, runtime, director,
-   genres, languages, subtitles, awards, personal_rating,
+   genres, languages, subtitles, awards, star_rating,
    synopsis, poster_url, trailer_url, movie_url, location, barcode
    ```
 
    Multi-value fields (`genres`, `languages`, `subtitles`, `awards`) use `|`
    as the separator, e.g. `Action|Thriller` or `Oscar|César`. See
    `data/example_import.csv`. `rating` is one of `G, PG, PG-13, R, NC-17,
-   TV-MA, NR`. `personal_rating` is 0 to 5.
+   TV-MA, NR`. `star_rating` is 0 to 5 (from the IMDb rating when omitted).
 
-   **Title + year is enough**: add `--enrich` (with your OMDb key) and every
-   field you left empty is fetched from OMDb automatically — genres,
-   director, synopsis, poster, rating… CSV values are never overwritten:
+   **The URL column alone is enough**: fill only `movie_url` and the title,
+   year, genres, director, synopsis, poster, IMDb star rating and awards are
+   all fetched from the IMDb/TMDB page. Add `--enrich` (with your OMDb key)
+   and title+year-only rows work too. CSV values are never overwritten:
 
    ```bash
    export OMDB_API_KEY="your-free-key"
@@ -59,9 +60,9 @@ Three ways, all feeding the same database:
    ```
 
    ```csv
-   title,year,personal_rating
-   Mad Max: Fury Road,2015,5
-   Arrival,2016,4
+   movie_url,star_rating,location
+   https://www.imdb.com/title/tt1392214/,5,Shelf A
+   https://www.imdb.com/title/tt2543164/,,Shelf A
    ```
 
    **Most reliable of all: paste the movie URL.** Add a `movie_url` column
@@ -70,9 +71,9 @@ Three ways, all feeding the same database:
    data *by identifier*, with zero ambiguity:
 
    ```csv
-   title,movie_url,personal_rating
-   Les Misérables,https://www.imdb.com/title/tt10199590/,4
-   Arrival,https://www.themoviedb.org/movie/329865-arrival,5
+   title,movie_url
+   Les Misérables,https://www.imdb.com/title/tt10199590/
+   Arrival,https://www.themoviedb.org/movie/329865-arrival
    ```
 
    - **IMDb URLs** (via the OMDb key you already have) give the fullest data:
@@ -132,7 +133,7 @@ CREATE TABLE titles (
 );
 ```
 
-`import_shelf` and `import_photos` then fuzzy-match every OCR candidate
+`import_photos` and `import_barcodes` then fuzzy-match every OCR candidate
 against it (case/accents/space-insensitive, ~2 ms per lookup): bad candidates
 are filtered out and mangled ones are corrected — you see
 `OCR 'MADMAX FURY ROAD' → Mad Max: Fury Road (2015, 100% match)` and only the
@@ -141,28 +142,6 @@ corrected titles reach OMDb. TV episodes are ignored.
 The first run builds a full-text search index inside the file (one-time, a
 couple of minutes for 12M+ rows; the file must be writable). Use
 `--no-title-db` to disable, `--title-db path.sqlite` to use another file.
-
-## Shelf scan (one photo, many DVDs)
-
-The fastest way to batch-catalogue: photograph a row of DVDs **by the spine**
-(a dozen fits in one frame), then:
-
-```bash
-export OMDB_API_KEY="your-free-key"
-python manage.py import_shelf ~/Pictures/shelf --yes
-```
-
-The command OCRs the photo in several orientations (spine text runs up or
-down, and some spines are upside down), builds a ranked list of title
-candidates (up to `--max-candidates`, default 25), corrects them against the
-local title database when available (see above), then queries OMDb for each
-and proposes every match: `Import this movie? [y/N]`. Answer `y` per title or
-use `--yes`. Same flags as the other commands (`--dry-run`, `--no-poster`,
-`--tmdb-key`, `--title-db`, `--no-title-db`).
-
-Tips: shoot the shelf straight-on, spine text as large as possible; small
-gaps between DVDs help; re-run on a photo any time — movies already in the
-catalog are skipped ("Already in catalog").
 
 ## Barcode import (recommended)
 

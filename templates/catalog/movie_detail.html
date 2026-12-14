@@ -41,8 +41,8 @@
       </p>
     {% endif %}
 
-    {% if movie.personal_rating %}
-      <li><strong>My rating:</strong> <span class="stars">{{ movie.personal_rating|star_display }}</span></li>
+    {% if movie.star_rating %}
+      <li><strong>Rating:</strong> <span class="stars">{{ movie.star_rating|star_display }}</span></li>
     {% endif %}
     {% if movie.languages.all %}
       <p><strong>Audio:</strong> {% for language in movie.languages.all %}{{ language.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
