@@ -198,7 +198,11 @@ def cut_reseller_junk(raw):
 
 
 IMDB_ID_PATTERN = re.compile(r"tt\d{5,}", re.IGNORECASE)
-IMDB_URL_PATTERN = re.compile(r"imdb\.com/title/(tt\d{5,})", re.IGNORECASE)
+# IMDb URLs may include a language segment: imdb.com/fr/title/tt… or
+# imdb.com/title/tt… (also handles e.g. /de-de/title/).
+IMDB_URL_PATTERN = re.compile(
+    r"imdb\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?title/(tt\d{5,})", re.IGNORECASE
+)
 TMDB_URL_PATTERN = re.compile(r"themoviedb\.org/movie/(\d+)", re.IGNORECASE)
 
 

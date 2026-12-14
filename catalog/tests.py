@@ -960,6 +960,18 @@ class MovieUrlTests(TestCase):
             ("imdb", "tt2543164"),
         )
 
+    def test_localized_imdb_urls(self):
+        from catalog.metadata import movie_id_from_url
+
+        self.assertEqual(
+            movie_id_from_url("https://www.imdb.com/fr/title/tt6340604/"),
+            ("imdb", "tt6340604"),
+        )
+        self.assertEqual(
+            movie_id_from_url("https://www.imdb.com/de-de/title/tt0133093/?ref_=nv_sr_1"),
+            ("imdb", "tt0133093"),
+        )
+
     def test_tmdb_url(self):
         from catalog.metadata import movie_id_from_url
 
