@@ -187,10 +187,16 @@ To fill trailers automatically, set a free TMDB key
 export TMDB_API_KEY="your-tmdb-key"    # or pass --tmdb-key
 ```
 
-With the key set, trailers are filled two ways:
+With the key set, trailers are filled three ways:
 
 - at **import time** (both import commands fetch the official trailer,
-  trying fr-FR first then en-US), and
+  trying fr-FR first then en-US),
+- in **bulk** for everything already in the catalog:
+
+  ```bash
+  python manage.py fill_trailers            # add --dry-run to preview
+  ```
+
 - at **browsing time**: the first time you open the page of a movie that has
   no trailer yet, the site fetches it from TMDB, saves it, and shows the
   player immediately — no re-import needed. The lookup happens once per

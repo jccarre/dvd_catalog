@@ -1260,3 +1260,75 @@ class ImportCsvStarRatingTests(TestCase):
 
             movie = Movie.objects.get(title="Arrival Two")
             self.assertEqual(movie.star_rating, 4)  # filled from the IMDb rating
+
+
+class FillTrailersCommandTests(TestCase):
+    def _make_movies(self):
+        return [
+            make_movie(title="No Trailer Movie", year=2016),
+            make_movie(title="Has Trailer Movie", year=2016, trailer_url="https://www.youtube.com/watch?v=already"),
+        ]
+
+    def test_requires_api_key(self):
+        import os
+        from unittest.mock import patch
+
+        from django.core.management import CommandError, call_command
+
+        from catalog.management.commands import fill_trailers as module
+
+        self._make_movies()
+        with patch.dict(os.environ, {"TMDB_API_KEY": ""}):
+            with self.assertRaises(CommandError):
+                call_command("fill_trailers")
+
+    def test_fills_missing_trailers_only(self):
+        import os
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import fill_trailers as module
+        from catalog.metadata import TmdbProvider
+        from catalog.models import Movie
+
+        self._make_movies()
+        searched = []
+
+        def fake_trailer(self, title, year=None):
+            searched.append(title)
+            return "https://www.youtube.com/watch?v=abc123"
+
+        with patch.dict(os.environ, {"TMDB_API_KEY": ""}):
+            with patch.object(
+                TmdbProvider, "trailer", fake_trailer
+            ):
+                call_command("fill_trailers", api_key="testkey")
+
+        self.assertEqual(searched, ["No Trailer Movie"])
+        movie = Movie.objects.get(title="No Trailer Movie")
+        self.assertEqual(movie.trailer_url, "https://www.youtube.com/watch?v=abc123")
+        other = Movie.objects.get(title="Has Trailer Movie")
+        self.assertEqual(other.trailer_url, "https://www.youtube.com/watch?v=already")
+
+    def test_dry_run_saves_nothing(self):
+        import os
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import fill_trailers as module
+        from catalog.metadata import TmdbProvider
+        from catalog.models import Movie
+
+        self._make_movies()
+
+        def fake_trailer(self, title, year=None):
+            return "https://www.youtube.com/watch?v=abc123"
+
+        with patch.dict(os.environ, {"TMDB_API_KEY": ""}):
+            with patch.object(TmdbProvider, "trailer", fake_trailer):
+                call_command("fill_trailers", api_key="testkey", dry_run=True)
+
+        movie = Movie.objects.get(title="No Trailer Movie")
+        self.assertEqual(movie.trailer_url, "")
