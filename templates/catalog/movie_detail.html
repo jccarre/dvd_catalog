@@ -12,10 +12,12 @@
     {% else %}
       <div class="poster-placeholder large"><span>{{ movie.title|slice:":2" }}</span></div>
     {% endif %}
+    <hr>
+    <a class="edit-button" href="{% url 'catalog:edit' movie.pk %}">&#9998; Modifier les informations de cette page</a>
   </div>
   <div class="detail-info">
     <a class="back-link" href="{% url 'catalog:list' %}">← Back to collection</a>
-    <a class="edit-button" href="{% url 'catalog:edit' movie.pk %}">&#9998; Edit</a>
+
     <h1>{{ movie.title }}</h1>
     {% if movie.original_title and movie.original_title != movie.title %}
       <p class="original-title">{{ movie.original_title }}</p>
