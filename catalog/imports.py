@@ -6,6 +6,19 @@ from catalog.metadata import stars_from_imdb
 from catalog.models import Genre, Language, Movie
 
 
+def get_or_create_tag(model, name):
+    """Find a Genre/Language/Award by slug first, so that e.g. the French
+    "Science-Fiction" and the English "Science Fiction" share one entry
+    instead of colliding on the unique slug."""
+    from django.utils.text import slugify
+
+    slug = slugify(name)
+    existing = model.objects.filter(slug=slug).first()
+    if existing:
+        return existing
+    return model.objects.get_or_create(name=name)[0]
+
+
 class CommandLogger:
     """Adapter so helper functions can log styled output through
     a command's ``self.stdout`` (or anything with .write)."""
@@ -106,16 +119,14 @@ def save_movie(data, download=True, barcode="", log=None):
         if stars is not None and not movie.star_rating:
             movie.star_rating = stars
 
-    movie.genres.set(
-        [Genre.objects.get_or_create(name=name)[0] for name in data["genres"]]
-    )
+    movie.genres.set([get_or_create_tag(Genre, name) for name in data["genres"]])
     from catalog.models import Award
 
     movie.awards.set(
-        [Award.objects.get_or_create(name=name)[0] for name in data.get("awards", [])]
+        [get_or_create_tag(Award, name) for name in data.get("awards", [])]
     )
     movie.languages.set(
-        [Language.objects.get_or_create(name=name)[0] for name in data["languages"]]
+        [get_or_create_tag(Language, name) for name in data["languages"]]
     )
     if barcode and not movie.barcode:
         movie.barcode = barcode

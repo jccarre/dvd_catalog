@@ -5,6 +5,19 @@ from django.db import models
 from django.urls import reverse
 
 
+def unique_slug(model, name, pk=None):
+    """Slugify a name, adding a suffix if the slug already exists."""
+    from django.utils.text import slugify
+
+    base = slugify(name) or "tag"
+    slug = base
+    index = 2
+    while model.objects.exclude(pk=pk).filter(slug=slug).exists():
+        slug = f"{base}-{index}"
+        index += 1
+    return slug
+
+
 class Genre(models.Model):
     name = models.CharField(max_length=80, unique=True)
     slug = models.SlugField(max_length=80, unique=True)
@@ -17,9 +30,7 @@ class Genre(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            from django.utils.text import slugify
-
-            self.slug = slugify(self.name)
+            self.slug = unique_slug(type(self), self.name, self.pk)
         super().save(*args, **kwargs)
 
 
@@ -35,9 +46,7 @@ class Award(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            from django.utils.text import slugify
-
-            self.slug = slugify(self.name)
+            self.slug = unique_slug(type(self), self.name, self.pk)
         super().save(*args, **kwargs)
 
 
@@ -53,9 +62,7 @@ class Language(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            from django.utils.text import slugify
-
-            self.slug = slugify(self.name)
+            self.slug = unique_slug(type(self), self.name, self.pk)
         super().save(*args, **kwargs)
 
 

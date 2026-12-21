@@ -1514,3 +1514,119 @@ class CsvExportTests(TestCase):
 
         movie = Movie.objects.get(title="Arrival")
         self.assertEqual(movie.title_fr, "Premier Contact")
+
+
+class GenreSlugCollisionTests(TestCase):
+    """Issue #4: TMDB returns French genre names ("Science-Fiction") whose
+    slug collides with the English "Science Fiction" created by OMDb."""
+
+    def _seed_english_genre(self):
+        return Genre.objects.create(name="Science Fiction")  # slug: science-fiction
+
+    def test_details_returns_english_genres(self):
+        from catalog.metadata import TmdbProvider
+
+        def tmdb_fetcher(url, timeout):
+            if "language=en-US" in url:
+                return (
+                    b'{"title":"The Adjustment Bureau","genres":'
+                    b'[{"name":"Science Fiction"},{"name":"Thriller"}]}'
+                )
+            return (
+                b'{"title":"L\'Agence","release_date":"2011-02-14","runtime":106,'
+                b'"overview":"Un film.","genres":[{"name":"Science-Fiction"},'
+                b'{"name":"Thriller"}],"spoken_languages":[],"poster_path":"",'
+                b'"credits":{"crew":[]}}'
+            )
+
+        provider = TmdbProvider("testkey", fetcher=tmdb_fetcher)
+        found = provider.details("38050")
+        self.assertEqual(found["genres"], ["Science Fiction", "Thriller"])
+
+    def test_get_or_create_tag_reuses_same_slug(self):
+        from catalog.imports import get_or_create_tag
+
+        genre = self._seed_english_genre()
+        result = get_or_create_tag(Genre, "Science-Fiction")
+        self.assertEqual(result.pk, genre.pk)
+        self.assertEqual(Genre.objects.count(), 1)
+
+    def test_save_movie_with_colliding_genre_does_not_crash(self):
+        from catalog.imports import save_movie
+
+        self._seed_english_genre()
+        save_movie(
+            {
+                "title": "L'Agence",
+                "year": 2011,
+                "rating": "PG-13",
+                "runtime": 106,
+                "director": "George Nolfi",
+                "synopsis": "S.",
+                "genres": ["Science-Fiction", "Thriller"],
+                "languages": [],
+                "poster_url": "",
+            },
+            download=False,
+        )
+        movie = Movie.objects.get(title="L'Agence")
+        self.assertEqual(
+            set(movie.genres.values_list("name", flat=True)),
+            {"Science Fiction", "Thriller"},
+        )
+        self.assertEqual(Genre.objects.count(), 2)  # no duplicate created
+
+    def test_unique_slug_adds_suffix_when_needed(self):
+        from catalog.models import unique_slug
+
+        self._seed_english_genre()
+        other = Genre.objects.create(name="Sci Fi")  # slug sci-fi, no clash
+        self.assertEqual(other.slug, "sci-fi")
+        # A name that slugifies identically gets a suffixed slug, not a crash.
+        clash = Genre(name="Science  Fiction!")  # slug would be science-fiction
+        clash.slug = unique_slug(Genre, clash.name)
+        clash.save()
+        self.assertEqual(clash.slug, "science-fiction-2")
+
+
+class CsvExportNoMatchTests(TestCase):
+    def _write_csv(self, path, content):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def test_unmatched_title_is_assumed_french(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+
+        def omdb_fetcher(url, timeout):
+            return b'{"Response":"False","Error":"Movie not found!"}'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_in = self._write_csv(
+                os.path.join(tmp, "in.csv"), "title,year\nLa Fin de la Pauvret\u00e9,2024\n"
+            )
+            export_path = os.path.join(tmp, "out.csv")
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command(
+                    "import_csv", csv_in, enrich=True, api_key="testkey",
+                    export=export_path,
+                )
+
+            with open(export_path, encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+
+        row = rows[0]
+        self.assertEqual(row["title_fr"], "La Fin de la Pauvreté")
+        self.assertEqual(row["title_fr3"], "La ")
+        self.assertEqual(row["year"], "2024")
+        self.assertEqual(row["title_en"], "")

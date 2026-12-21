@@ -319,14 +319,17 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 4px; }
 
 .edit-button {
   float: right;
-  padding: 4px 12px;
-  border: 1px solid var(--accent);
+  padding: 7px 18px;
+  border: none;
   border-radius: var(--radius);
-  color: var(--accent);
+  background: var(--accent);
+  color: #111;
+  font-weight: 700;
   text-decoration: none;
-  font-size: 0.85rem;
+  font-size: 0.95rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
-.edit-button:hover { background: var(--accent-soft); }
+.edit-button:hover { background: var(--accent-soft); transform: translateY(-1px); }
 
 .edit-form { max-width: 640px; }
 .edit-form form { margin-top: 1rem; }

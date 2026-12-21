@@ -4,7 +4,7 @@ import re
 
 from django.core.management.base import BaseCommand, CommandError
 
-from catalog.imports import CommandLogger, attach_titles, attach_trailer
+from catalog.imports import CommandLogger, attach_titles, attach_trailer, get_or_create_tag
 from catalog.metadata import OmdbProvider, TmdbProvider, movie_id_from_url
 from catalog.models import Award, Genre, Language, Movie
 
@@ -208,6 +208,10 @@ class Command(BaseCommand):
                             title, year, values, csv_genres, csv_languages, csv_awards, provider, get_tmdb(), log
                         )
 
+                    if not found and title:
+                        # No online match: assume the typed title is French.
+                        values.setdefault("title_fr", title)
+
                     if found and not title:
                         title = (found.get("title") or "").strip()
                         if not title:
@@ -256,17 +260,13 @@ class Command(BaseCommand):
                                 setattr(movie, field, value)
                         updated_count += 1
 
-                    movie.genres.set(
-                        [Genre.objects.get_or_create(name=g)[0] for g in csv_genres]
-                    )
+                    movie.genres.set([get_or_create_tag(Genre, g) for g in csv_genres])
                     movie.languages.set(
-                        [Language.objects.get_or_create(name=l)[0] for l in csv_languages]
+                        [get_or_create_tag(Language, l) for l in csv_languages]
                     )
-                    movie.awards.set(
-                        [Award.objects.get_or_create(name=a)[0] for a in csv_awards]
-                    )
+                    movie.awards.set([get_or_create_tag(Award, a) for a in csv_awards])
                     movie.subtitles.set(
-                        [Language.objects.get_or_create(name=l)[0] for l in csv_subtitles]
+                        [get_or_create_tag(Language, l) for l in csv_subtitles]
                     )
                     movie.save()
         except FileNotFoundError:

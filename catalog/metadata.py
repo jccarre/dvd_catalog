@@ -258,6 +258,15 @@ class TmdbProvider:
             if member.get("job") == "Director":
                 director = member.get("name", "")
                 break
+        # Genres are fetched in English so they match the names OMDb uses
+        # (French names like "Science-Fiction" would duplicate genres and
+        # collide with the unique slug of "Science Fiction").
+        genres = [g.get("name", "") for g in data.get("genres") or []]
+        if self.language.lower() != "en-us":
+            en_data = self._get(
+                f"/movie/{tmdb_id}", {"language": "en-US"}, timeout=timeout
+            )
+            genres = [g.get("name", "") for g in en_data.get("genres") or []] or genres
         trailer_url = ""
         for language in (self.language, "en-US"):
             videos_data = self._get(
@@ -286,7 +295,7 @@ class TmdbProvider:
             "runtime": data.get("runtime") or None,
             "director": director,
             "synopsis": (data.get("overview") or "").strip(),
-            "genres": [g.get("name", "") for g in data.get("genres") or []],
+            "genres": genres,
             "languages": [
                 l.get("english_name", "") or l.get("name", "")
                 for l in data.get("spoken_languages") or []
