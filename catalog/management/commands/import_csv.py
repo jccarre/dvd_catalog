@@ -26,11 +26,38 @@ COLUMNS = {
     "movie_url": "optional, IMDb or TMDB movie URL - everything else is fetched from it with --enrich",
     "location": "optional",
     "barcode": "optional",
+    "cote_etagere": "optional, shelf code of 3 to 6 characters",
 }
 
 
 def split_list(value):
     return [part.strip() for part in value.split("|") if part.strip()]
+
+
+# Articles skipped when computing the first "meaningful" characters of a title.
+LEADING_ARTICLES = sorted(
+    {"the", "a", "an", "le", "la", "les", "un", "une", "des"},
+    key=len,
+    reverse=True,
+)
+
+
+def meaningful_prefix(title, length=3):
+    """First `length` meaningful characters of a title: leading articles
+    (the, a, le, la, les, un, une, des, l'...) are ignored."""
+    text = (title or "").strip()
+    lowered = text.lower()
+    for article in LEADING_ARTICLES:
+        if lowered.startswith(article + " "):
+            text = text[len(article) + 1:].lstrip()
+            break
+    # French elision: L'agence -> agence.
+    if len(text) >= 3 and text[0] in "Ll" and text[1] in "'’" and text[2].isalpha():
+        text = text[2:].lstrip()
+    # Keep the key uniform whether or not an article was stripped.
+    if text:
+        text = text[0].upper() + text[1:]
+    return text[:length]
 
 
 EXPORT_COLUMNS = [
@@ -43,8 +70,8 @@ def export_row(movie):
     fr = (movie.title_fr or "").strip()
     en = (movie.title_en or "").strip()
     return {
-        "title_fr3": fr[:3],
-        "title_en3": en[:3],
+        "title_fr3": meaningful_prefix(fr),
+        "title_en3": meaningful_prefix(en),
         "title_fr": fr,
         "title_en": en,
         "year": movie.year or "",
@@ -167,8 +194,11 @@ class Command(BaseCommand):
                         "trailer_url": (row.get("trailer_url") or "").strip(),
                         "location": (row.get("location") or "").strip(),
                         "barcode": (row.get("barcode") or "").strip(),
+                        "cote_etagere": (row.get("cote_etagere") or "").strip(),
                     }
                     movie_url = (row.get("movie_url") or "").strip()
+                    if movie_url:
+                        values["source_url"] = movie_url
                     ref = movie_id_from_url(movie_url)
                     if movie_url and ref is None:
                         log.warning(

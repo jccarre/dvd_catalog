@@ -41,13 +41,16 @@ Three ways, all feeding the same database:
    ```
    title, original_title, year, rating, runtime, director,
    genres, languages, subtitles, awards, star_rating,
-   synopsis, poster_url, trailer_url, movie_url, location, barcode
+   synopsis, poster_url, trailer_url, movie_url, location,
+   barcode, cote_etagere
    ```
 
    Multi-value fields (`genres`, `languages`, `subtitles`, `awards`) use `|`
    as the separator, e.g. `Action|Thriller` or `Oscar|César`. See
    `data/example_import.csv`. `rating` is one of `G, PG, PG-13, R, NC-17,
    TV-MA, NR`. `star_rating` is 0 to 5 (from the IMDb rating when omitted).
+   `cote_etagere` is the physical shelf code of the disc, 3 to 6 characters
+   (also editable on the movie's public edit page).
 
    **The URL column alone is enough**: fill only `movie_url` and the title,
    year, genres, director, synopsis, poster, IMDb star rating and awards are
@@ -90,9 +93,12 @@ Three ways, all feeding the same database:
    python manage.py import_csv my_movies.csv --enrich --export out.csv
    ```
 
-   Columns, in order: first 3 characters of the French title, first 3 of the
-   English title, full French title, full English title, year, IMDb link,
-   YouTube trailer link, poster link.
+   Columns, in order: first 3 meaningful characters of the French title,
+   first 3 of the English title, full French title, full English title,
+   year, IMDb link, YouTube trailer link, poster link. "Meaningful"
+   characters skip the leading article (`the`, `a`, `le`, `la`, `les`,
+   `un`, `une`, `des`, `l'`): "Les Misérables" gives the key `Mis`,
+   "The Matrix" gives `Mat` — exactly how you sort DVDs on a shelf.
 
    A bare IMDb id (`tt10199590`) works too. The title search itself was also
    made more forgiving: OMDb's fuzzy search endpoint is now used as a

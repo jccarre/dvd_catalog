@@ -27,7 +27,15 @@
       {% if movie.runtime %}<li><strong>Runtime:</strong> {{ movie.runtime }} min</li>{% endif %}
       {% if movie.director %}<li><strong>Director:</strong> {{ movie.director }}</li>{% endif %}
       {% if movie.location %}<li><strong>Shelf:</strong> {{ movie.location }}</li>{% endif %}
+      {% if movie.cote_etagere %}<li><strong>Cote étagère:</strong> {{ movie.cote_etagere }}</li>{% endif %}
       {% if movie.barcode %}<li><strong>Barcode:</strong> {{ movie.barcode }}</li>{% endif %}
+      {% if movie.source_links %}
+        <li><strong>Links:</strong>
+          {% for label, url in movie.source_links %}
+            <a class="source-link" href="{{ url }}" target="_blank" rel="noopener">{{ label }}</a>{% if not forloop.last %} · {% endif %}
+          {% endfor %}
+        </li>
+      {% endif %}
     </ul>
 
     {% if movie.genres.all %}

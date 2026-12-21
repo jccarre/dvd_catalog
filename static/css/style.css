@@ -253,6 +253,11 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 4px; }
 .facts { list-style: none; padding: 0; margin: 1.2rem 0; }
 .facts li { margin-bottom: 0.4rem; color: var(--muted); }
 .facts strong { color: var(--text); font-weight: 600; }
+.facts a.source-link {
+  color: var(--accent-soft);
+  text-decoration: underline;
+}
+.facts a.source-link:hover { color: var(--accent); }
 .detail-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .detail-info h2 { font-size: 1.1rem; margin-top: 1.6rem; }
 .synopsis { line-height: 1.65; color: #c9c9da; max-width: 65ch; }

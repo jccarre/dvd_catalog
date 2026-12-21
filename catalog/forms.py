@@ -23,6 +23,7 @@ class MovieForm(forms.ModelForm):
             "trailer_url",
             "location",
             "barcode",
+            "cote_etagere",
             "genres",
             "languages",
             "subtitles",

@@ -1,6 +1,6 @@
 import re
 
-from django.core.validators import MaxValueValidator
+from django.core.validators import MaxValueValidator, MinLengthValidator
 from django.db import models
 from django.urls import reverse
 
@@ -124,6 +124,16 @@ class Movie(models.Model):
     barcode = models.CharField(
         max_length=40, blank=True, help_text="EAN/UPC printed on the case"
     )
+    cote_etagere = models.CharField(
+        max_length=6,
+        blank=True,
+        validators=[MinLengthValidator(3)],
+        help_text="Shelf code (cote étagère), 3 to 6 characters",
+    )
+    source_url = models.URLField(
+        blank=True,
+        help_text="IMDb or TMDB page the data was imported from",
+    )
     added_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -141,6 +151,24 @@ class Movie(models.Model):
     @property
     def display_poster(self):
         return bool(self.poster or self.poster_url)
+
+    @property
+    def imdb_url(self):
+        return f"https://www.imdb.com/title/{self.imdb_id}/" if self.imdb_id else ""
+
+    @property
+    def source_links(self):
+        """[(label, url)] links to the online pages of the movie (IMDb, TMDB)."""
+        links = []
+        if self.imdb_id:
+            links.append(("IMDb", f"https://www.imdb.com/title/{self.imdb_id}/"))
+        if self.source_url and "imdb.com" not in self.source_url:
+            if "themoviedb.org" in self.source_url:
+                label = "TMDB"
+            else:
+                label = "Online page"
+            links.append((label, self.source_url))
+        return links
 
     @property
     def youtube_video_id(self):

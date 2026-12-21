@@ -1448,7 +1448,8 @@ class CsvExportTests(TestCase):
         row = rows[0]
         # Typed title differs from the IMDb title, so it is kept as French.
         self.assertEqual(row["title_fr"], "Les Misérables")
-        self.assertEqual(row["title_fr3"], "Les")
+        # The leading article "Les" is skipped: Misérables -> "Mis".
+        self.assertEqual(row["title_fr3"], "Mis")
         self.assertEqual(row["title_en"], "Arrival")
         self.assertEqual(row["title_en3"], "Arr")
         self.assertEqual(row["year"], "2019")  # the CSV year wins over the fetched one
@@ -1627,6 +1628,143 @@ class CsvExportNoMatchTests(TestCase):
 
         row = rows[0]
         self.assertEqual(row["title_fr"], "La Fin de la Pauvreté")
-        self.assertEqual(row["title_fr3"], "La ")
+        # The leading article "La" is skipped: Fin de la Pauvreté -> "Fin".
+        self.assertEqual(row["title_fr3"], "Fin")
         self.assertEqual(row["year"], "2024")
         self.assertEqual(row["title_en"], "")
+
+
+class MeaningfulPrefixTests(TestCase):
+    """Export keys skip leading articles (the, a, le, la, les, un, une, des, l')."""
+
+    def test_skips_french_articles(self):
+        from catalog.management.commands.import_csv import meaningful_prefix
+
+        self.assertEqual(meaningful_prefix("Les Misérables"), "Mis")
+        self.assertEqual(meaningful_prefix("La Fin de la Pauvreté"), "Fin")
+        self.assertEqual(meaningful_prefix("Le Fabuleux Destin d'Amélie"), "Fab")
+        self.assertEqual(meaningful_prefix("Une vie meilleure"), "Vie")
+        self.assertEqual(meaningful_prefix("Des hommes et des dieux"), "Hom")
+        self.assertEqual(meaningful_prefix("Un héros très discret"), "Hér")
+
+    def test_skips_english_articles(self):
+        from catalog.management.commands.import_csv import meaningful_prefix
+
+        self.assertEqual(meaningful_prefix("The Matrix"), "Mat")
+        self.assertEqual(meaningful_prefix("A Beautiful Mind"), "Bea")
+        self.assertEqual(meaningful_prefix("An American in Paris"), "Ame")
+
+    def test_handles_french_elision(self):
+        from catalog.management.commands.import_csv import meaningful_prefix
+
+        self.assertEqual(meaningful_prefix("L'agence"), "Age")
+        self.assertEqual(meaningful_prefix("L’Armée des ombres"), "Arm")
+
+    def test_titles_without_article_unchanged(self):
+        from catalog.management.commands.import_csv import meaningful_prefix
+
+        self.assertEqual(meaningful_prefix("Arrival"), "Arr")
+        self.assertEqual(meaningful_prefix(""), "")
+        # "La" alone is a title, not a leading article.
+        self.assertEqual(meaningful_prefix("La"), "La")
+        # An article in the middle is kept.
+        self.assertEqual(meaningful_prefix("La Boum"), "Bou")
+
+
+class CoteEtagereTests(TestCase):
+    def test_csv_import_stores_cote_etagere(self):
+        import tempfile
+        from django.core.management import call_command
+
+        from catalog.models import Movie
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "in.csv")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("title,year,cote_etagere\nArrival,2016,A12\n")
+            call_command("import_csv", path)
+
+        movie = Movie.objects.get(title="Arrival")
+        self.assertEqual(movie.cote_etagere, "A12")
+
+    def test_cote_etagere_validation(self):
+        from django.core.exceptions import ValidationError
+
+        from catalog.models import Movie
+
+        movie = make_movie(cote_etagere="B45")
+        movie.full_clean()  # 3 chars: OK
+
+        movie = make_movie(title="Too Short", cote_etagere="B4")
+        with self.assertRaises(ValidationError):
+            movie.full_clean()
+
+        movie = make_movie(title="Too Long", cote_etagere="BCDEFGH")
+        with self.assertRaises(ValidationError):
+            movie.full_clean()
+
+        movie = make_movie(title="Blank OK", cote_etagere="")
+        movie.full_clean()  # optional: blank is allowed
+
+    def test_detail_page_shows_cote_etagere(self):
+        movie = make_movie(cote_etagere="A12")
+        response = self.client.get(reverse("catalog:detail", args=[movie.pk]))
+        self.assertContains(response, "Cote étagère")
+        self.assertContains(response, "A12")
+
+    def test_edit_form_has_cote_etagere(self):
+        movie = make_movie(cote_etagere="A12")
+        response = self.client.get(reverse("catalog:edit", args=[movie.pk]))
+        self.assertContains(response, "cote_etagere")
+
+
+class SourceLinkTests(TestCase):
+    def test_detail_shows_imdb_link(self):
+        movie = make_movie(imdb_id="tt2543164")
+        response = self.client.get(reverse("catalog:detail", args=[movie.pk]))
+        self.assertContains(response, "https://www.imdb.com/title/tt2543164/")
+
+    def test_detail_shows_tmdb_link_when_no_imdb_id(self):
+        movie = make_movie(source_url="https://www.themoviedb.org/movie/38050")
+        response = self.client.get(reverse("catalog:detail", args=[movie.pk]))
+        self.assertContains(response, "TMDB")
+        self.assertContains(response, "https://www.themoviedb.org/movie/38050")
+
+    def test_imdb_source_url_not_duplicated(self):
+        movie = make_movie(
+            imdb_id="tt2543164",
+            source_url="https://www.imdb.com/fr/title/tt2543164/",
+        )
+        response = self.client.get(reverse("catalog:detail", args=[movie.pk]))
+        self.assertContains(response, "https://www.imdb.com/title/tt2543164/")
+        self.assertNotContains(response, "https://www.imdb.com/fr/title/")
+
+    def test_csv_movie_url_is_stored_as_source_url(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Arrival","Year":"2016",'
+                b'"imdbID":"tt2543164"}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "in.csv")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("movie_url\nhttps://www.imdb.com/fr/title/tt2543164/\n")
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command("import_csv", path, api_key="testkey")
+
+        movie = Movie.objects.get(title="Arrival")
+        self.assertEqual(movie.source_url, "https://www.imdb.com/fr/title/tt2543164/")
