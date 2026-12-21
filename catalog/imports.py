@@ -83,16 +83,24 @@ def save_movie(data, download=True, barcode="", log=None):
         "synopsis": data["synopsis"],
         "poster_url": data["poster_url"],
         "trailer_url": data.get("trailer_url", ""),
+        "title_en": data.get("title_en") or data.get("title", ""),
+        "title_fr": data.get("title_fr", ""),
+        "imdb_id": data.get("imdb_id", ""),
     }
     if stars is not None:
         defaults["star_rating"] = stars
+    if data.get("imdb_rating") is not None:
+        defaults["imdb_rating"] = data["imdb_rating"]
     movie, created = Movie.objects.get_or_create(
         title=data["title"],
         year=data["year"],
         defaults=defaults,
     )
     if not created:
-        for field in ("rating", "runtime", "director", "synopsis", "poster_url", "trailer_url"):
+        for field in (
+            "rating", "runtime", "director", "synopsis", "poster_url",
+            "trailer_url", "title_fr", "title_en", "imdb_id", "imdb_rating",
+        ):
             if data.get(field) and not getattr(movie, field):
                 setattr(movie, field, data[field])
         if stars is not None and not movie.star_rating:
@@ -159,6 +167,31 @@ def expand_candidates(candidates, store, log=None, limit=None, per_candidate=3):
         if limit and len(expanded) >= limit:
             break
     return expanded[:limit] if limit else expanded
+
+
+def attach_titles(data, tmdb, log=None):
+    """Fill title_fr / title_en from TMDB localized data (needs a TMDB key)."""
+    if not tmdb:
+        return
+    try:
+        titles = tmdb.titles(
+            title=data.get("title"),
+            year=data.get("year"),
+            imdb_id=data.get("imdb_id") or None,
+        )
+    except Exception as exc:
+        if log:
+            log.warning(f"TMDB title lookup failed: {exc}")
+        return
+    if not titles:
+        return
+    for field in ("title_fr", "title_en"):
+        if titles.get(field):
+            data[field] = titles[field]
+    if log and (titles.get("title_fr") or titles.get("title_en")):
+        log.write(
+            f"Titles: FR {titles.get('title_fr')!r} / EN {titles.get('title_en')!r}"
+        )
 
 
 def attach_trailer(data, tmdb, log=None):

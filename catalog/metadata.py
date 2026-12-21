@@ -115,6 +115,7 @@ class OmdbProvider:
             "year": year,
             "rating": map_rating(data.get("Rated")),
             "imdb_rating": imdb_rating,
+            "imdb_id": (data.get("imdbID") or "").strip(),
             "runtime": parse_runtime(data.get("Runtime")),
             "director": data.get("Director", "").strip(),
             "synopsis": data.get("Plot", "").strip(),
@@ -296,6 +297,34 @@ class TmdbProvider:
             ),
             "trailer_url": trailer_url,
         }
+
+    def titles(self, title=None, year=None, imdb_id=None, timeout=15):
+        """Return {"title_fr", "title_en"} for a movie (TMDB localized titles)."""
+        movie_id = None
+        if imdb_id:
+            data = self._get(
+                f"/find/{imdb_id}",
+                {"external_source": "imdb_id"},
+                timeout=timeout,
+            )
+            results = data.get("movie_results") or []
+            if results:
+                movie_id = results[0]["id"]
+        if movie_id is None and title:
+            params = {"query": title}
+            if year:
+                params["year"] = str(year)
+            data = self._get("/search/movie", params, timeout=timeout)
+            results = data.get("results") or []
+            if results:
+                movie_id = results[0]["id"]
+        if movie_id is None:
+            return None
+        titles = {}
+        for language, key in ((self.language, "title_fr"), ("en-US", "title_en")):
+            data = self._get(f"/movie/{movie_id}", {"language": language}, timeout=timeout)
+            titles[key] = (data.get("title") or "").strip()
+        return titles
 
     def trailer(self, title, year=None):
         params = {"query": title}

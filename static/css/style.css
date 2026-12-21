@@ -316,3 +316,50 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 4px; }
 .stars { color: #ffd75e; letter-spacing: 2px; margin: 0.3rem 0 0; font-size: 0.9rem; }
 .card .stars { margin: 0; }
 .detail-awards { color: #ffd75e; }
+
+.edit-button {
+  float: right;
+  padding: 4px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+.edit-button:hover { background: var(--accent-soft); }
+
+.edit-form { max-width: 640px; }
+.edit-form form { margin-top: 1rem; }
+.form-row { margin-bottom: 0.9rem; }
+.form-row label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+.form-row input[type="text"], .form-row input[type="number"],
+.form-row input[type="url"], .form-row select, .form-row textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid #444;
+  background: #1d1d22;
+  color: inherit;
+}
+.form-check-row ul {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.form-check-row li label { font-weight: 400; }
+.form-help { margin: 0.2rem 0 0; font-size: 0.78rem; color: #8a8a93; }
+.form-actions { margin-top: 1.4rem; display: flex; gap: 12px; align-items: center; }
+.form-actions button {
+  padding: 8px 20px;
+  border: none;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: #111;
+  font-weight: 700;
+  cursor: pointer;
+}
+.form-actions button:hover { background: var(--accent-soft); }
+.cancel-link { color: #8a8a93; }

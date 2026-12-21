@@ -4,7 +4,7 @@ import re
 
 from django.core.management.base import BaseCommand, CommandError
 
-from catalog.imports import CommandLogger, attach_trailer
+from catalog.imports import CommandLogger, attach_titles, attach_trailer
 from catalog.metadata import OmdbProvider, TmdbProvider, movie_id_from_url
 from catalog.models import Award, Genre, Language, Movie
 
@@ -33,6 +33,35 @@ def split_list(value):
     return [part.strip() for part in value.split("|") if part.strip()]
 
 
+EXPORT_COLUMNS = [
+    "title_fr3", "title_en3", "title_fr", "title_en",
+    "year", "imdb_url", "youtube_url", "poster_url",
+]
+
+
+def export_row(movie):
+    fr = (movie.title_fr or "").strip()
+    en = (movie.title_en or "").strip()
+    return {
+        "title_fr3": fr[:3],
+        "title_en3": en[:3],
+        "title_fr": fr,
+        "title_en": en,
+        "year": movie.year or "",
+        "imdb_url": f"https://www.imdb.com/title/{movie.imdb_id}/" if movie.imdb_id else "",
+        "youtube_url": movie.trailer_url or "",
+        "poster_url": movie.poster_url or "",
+    }
+
+
+def write_export(path, movies):
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=EXPORT_COLUMNS)
+        writer.writeheader()
+        for movie in movies:
+            writer.writerow(export_row(movie))
+
+
 class Command(BaseCommand):
     help = "Import movies from a CSV file (UTF-8). Columns: " + ", ".join(COLUMNS)
 
@@ -54,7 +83,15 @@ class Command(BaseCommand):
         parser.add_argument(
             "--tmdb-key",
             default=None,
-            help="TMDB API key for trailer lookup (defaults to TMDB_API_KEY env; optional)",
+            help="TMDB API key for trailer and French/English titles lookup "
+            "(defaults to TMDB_API_KEY env; optional)",
+        )
+        parser.add_argument(
+            "--export",
+            default=None,
+            metavar="FILE",
+            help="Write a CSV with the processed movies (French/English titles, "
+            "year, IMDb/YouTube/poster links)",
         )
 
     def handle(self, *args, **options):
@@ -87,6 +124,7 @@ class Command(BaseCommand):
         updated_count = 0
         enriched_count = 0
         skipped = []
+        exported_movies = []
 
         try:
             with open(path, newline="", encoding="utf-8-sig") as handle:
@@ -181,9 +219,20 @@ class Command(BaseCommand):
                             continue
 
                     if found:
-                        if get_tmdb() and not found.get("trailer_url") and not values.get("trailer_url"):
-                            attach_trailer(found, get_tmdb(), log=log)
+                        if get_tmdb():
+                            if not found.get("trailer_url") and not values.get("trailer_url"):
+                                attach_trailer(found, get_tmdb(), log=log)
+                            attach_titles(found, get_tmdb(), log=log)
                         self.fill_values(found, values)
+                        values["title_en"] = values.get("title_en") or (found.get("title") or "")
+                        if (
+                            not values.get("title_fr")
+                            and title
+                            and title.lower() != (found.get("title") or "").lower()
+                        ):
+                            # The typed title is the local (French) one when it
+                            # differs from the IMDb/English title.
+                            values["title_fr"] = title
                         enriched_count += 1
                         if year is None and found.get("year"):
                             year = found["year"]
@@ -198,6 +247,7 @@ class Command(BaseCommand):
                     movie, created = Movie.objects.get_or_create(
                         title=title, year=year, defaults=values
                     )
+                    exported_movies.append(movie)
                     if created:
                         created_count += 1
                     else:
@@ -221,6 +271,18 @@ class Command(BaseCommand):
                     movie.save()
         except FileNotFoundError:
             raise CommandError(f"File not found: {path}")
+
+        if options["export"]:
+            if options["dry_run"]:
+                log.warning("--export ignored with --dry-run.")
+            else:
+                write_export(options["export"], exported_movies)
+                self.stdout.write(
+                    self.style.SUCCESS(
+                        f"Export written: {options['export']} "
+                        f"({len(exported_movies)} movies)."
+                    )
+                )
 
         if skipped:
             self.stdout.write(
@@ -278,6 +340,7 @@ class Command(BaseCommand):
         for field in (
             "original_title", "rating", "runtime", "director",
             "synopsis", "poster_url", "trailer_url",
+            "title_fr", "title_en", "imdb_id", "imdb_rating",
         ):
             if not values.get(field) and found.get(field):
                 values[field] = found[field]

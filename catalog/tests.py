@@ -1,3 +1,4 @@
+import csv
 import os
 
 from django.test import TestCase
@@ -1332,3 +1333,184 @@ class FillTrailersCommandTests(TestCase):
 
         movie = Movie.objects.get(title="No Trailer Movie")
         self.assertEqual(movie.trailer_url, "")
+
+
+class MovieEditViewTests(TestCase):
+    def test_edit_page_shows_form_and_is_public(self):
+        movie = make_movie()
+        # default test client is NOT logged in
+        response = self.client.get(reverse("catalog:edit", args=[movie.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Edit")
+
+    def test_edit_saves_changes_and_redirects(self):
+        movie = make_movie()
+        response = self.client.post(
+            reverse("catalog:edit", args=[movie.pk]),
+            {
+                "title": "Renamed Movie",
+                "year": "1999",
+                "rating": "PG",
+                "runtime": "136",
+                "director": "The Wachowskis",
+                "synopsis": "A new synopsis.",
+                "star_rating": "5",
+                "location": "Shelf C",
+            },
+        )
+        self.assertRedirects(response, reverse("catalog:detail", args=[movie.pk]))
+        movie.refresh_from_db()
+        self.assertEqual(movie.title, "Renamed Movie")
+        self.assertEqual(movie.director, "The Wachowskis")
+        self.assertEqual(movie.star_rating, 5)
+        self.assertEqual(movie.location, "Shelf C")
+
+    def test_detail_page_has_edit_button(self):
+        movie = make_movie()
+        response = self.client.get(reverse("catalog:detail", args=[movie.pk]))
+        self.assertContains(response, reverse("catalog:edit", args=[movie.pk]))
+
+
+class ImdbFullRatingTests(TestCase):
+    def test_save_movie_stores_full_imdb_rating(self):
+        from catalog.imports import save_movie
+
+        save_movie(
+            {
+                "title": "Rated Movie",
+                "year": 2016,
+                "rating": "PG-13",
+                "runtime": 116,
+                "director": "D.",
+                "synopsis": "S.",
+                "genres": [],
+                "languages": [],
+                "poster_url": "",
+                "imdb_rating": 7.3,
+                "imdb_id": "tt2543164",
+            },
+            download=False,
+        )
+        movie = Movie.objects.get(title="Rated Movie")
+        self.assertEqual(str(movie.imdb_rating), "7.3")
+        self.assertEqual(movie.imdb_id, "tt2543164")
+
+    def test_detail_shows_full_rating(self):
+        movie = make_movie(title="Full Rating Film", imdb_rating=7.3)
+        response = self.client.get(reverse("catalog:detail", args=[movie.pk]))
+        self.assertContains(response, "7.3/10")
+
+
+class CsvExportTests(TestCase):
+    def _write_csv(self, path, content):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def test_export_csv_after_import(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Arrival","Year":"2016","Rated":"PG-13",'
+                b'"Runtime":"116 min","Genre":"Drama","Language":"English",'
+                b'"Director":"Denis Villeneuve","Plot":"A linguist.","Poster":"p.jpg",'
+                b'"imdbRating":"7.9","imdbID":"tt2543164"}'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_in = self._write_csv(
+                os.path.join(tmp, "in.csv"),
+                "title,year\nLes Mis\u00e9rables,2019\n",
+            )
+            export_path = os.path.join(tmp, "out.csv")
+            with patch.object(
+                module,
+                "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ):
+                call_command(
+                    "import_csv", csv_in, enrich=True, api_key="testkey",
+                    export=export_path,
+                )
+
+            with open(export_path, encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        # Typed title differs from the IMDb title, so it is kept as French.
+        self.assertEqual(row["title_fr"], "Les Misérables")
+        self.assertEqual(row["title_fr3"], "Les")
+        self.assertEqual(row["title_en"], "Arrival")
+        self.assertEqual(row["title_en3"], "Arr")
+        self.assertEqual(row["year"], "2019")  # the CSV year wins over the fetched one
+        self.assertEqual(row["imdb_url"], "https://www.imdb.com/title/tt2543164/")
+        self.assertEqual(row["poster_url"], "p.jpg")
+
+        movie = Movie.objects.get(title="Les Misérables")
+        self.assertEqual(movie.title_en, "Arrival")
+        self.assertEqual(str(movie.imdb_rating), "7.9")
+
+    def test_export_uses_tmdb_french_title_when_available(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from catalog.management.commands import import_csv as module
+        from catalog.metadata import OmdbProvider, TmdbProvider
+        from catalog.models import Movie
+
+        def omdb_fetcher(url, timeout):
+            return (
+                b'{"Response":"True","Title":"Arrival","Year":"2016","Rated":"PG-13",'
+                b'"Runtime":"116 min","Genre":"Drama","Language":"English",'
+                b'"Director":"Denis Villeneuve","Plot":"A linguist.","Poster":"p.jpg",'
+                b'"imdbRating":"7.9","imdbID":"tt2543164"}'
+            )
+
+        def tmdb_fetcher(url, timeout):
+            if "/find/" in url:
+                return b'{"movie_results":[{"id":329865}]}'
+            if "/videos" in url:
+                return b'{"results":[]}'
+            if "language=en-US" in url:
+                return b'{"title":"Arrival"}'
+            return b'{"title":"Premier Contact"}'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_in = self._write_csv(
+                os.path.join(tmp, "in.csv"),
+                "movie_url\nhttps://www.imdb.com/title/tt2543164/\n",
+            )
+            export_path = os.path.join(tmp, "out.csv")
+            with patch.object(
+                module, "OmdbProvider",
+                lambda key: OmdbProvider(key, fetcher=omdb_fetcher),
+            ), patch.object(
+                module, "TmdbProvider",
+                lambda key: TmdbProvider(key, fetcher=tmdb_fetcher),
+            ):
+                call_command(
+                    "import_csv", csv_in, api_key="testkey", tmdb_key="tmdbkey",
+                    export=export_path,
+                )
+
+            with open(export_path, encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+        row = rows[0]
+        self.assertEqual(row["title_fr"], "Premier Contact")
+        self.assertEqual(row["title_fr3"], "Pre")
+        self.assertEqual(row["title_en"], "Arrival")
+        self.assertEqual(row["title_en3"], "Arr")
+
+        movie = Movie.objects.get(title="Arrival")
+        self.assertEqual(movie.title_fr, "Premier Contact")

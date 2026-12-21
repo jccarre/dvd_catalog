@@ -6,8 +6,8 @@ DVDs you actually own. Browse your collection as a poster grid, and filter by
 (Oscar, Palme d'Or, César…), or **star rating**, plus free-text
 search; sort by title, year, or recently added.
 
-The star rating (0–5) is filled automatically from the IMDb rating of the
-OMDb `Ratings` data at import time (8.1/10 → ★★★★☆). Awards are detected
+The IMDb rating is stored in full (e.g. 7.3/10) and shown on each page,
+alongside a 0–5 star version (8.1/10 → ★★★★☆). Awards are detected
 automatically too (Oscar, Palme d'Or, César, Golden Globes, BAFTA, Golden
 Lion, Golden Bear…). Both stay editable per movie in the admin (or the CSV
 columns `star_rating` and `awards`, the latter with `|` separators).
@@ -81,6 +81,19 @@ Three ways, all feeding the same database:
    - **TMDB URLs** give French titles/synopses/posters and the trailer
      (needs `TMDB_API_KEY`, free) but no awards or age rating.
 
+   **Export after import**: add `--export out.csv` and you get a CSV of the
+   movies processed in that run, with French and English titles (both filled
+   when a TMDB key is set; otherwise the typed title is kept as the French
+   one and the IMDb title as the English one):
+
+   ```bash
+   python manage.py import_csv my_movies.csv --enrich --export out.csv
+   ```
+
+   Columns, in order: first 3 characters of the French title, first 3 of the
+   English title, full French title, full English title, year, IMDb link,
+   YouTube trailer link, poster link.
+
    A bare IMDb id (`tt10199590`) works too. The title search itself was also
    made more forgiving: OMDb's fuzzy search endpoint is now used as a
    fallback when the exact lookup misses.
@@ -142,6 +155,13 @@ corrected titles reach OMDb. TV episodes are ignored.
 The first run builds a full-text search index inside the file (one-time, a
 couple of minutes for 12M+ rows; the file must be writable). Use
 `--no-title-db` to disable, `--title-db path.sqlite` to use another file.
+
+## Editing movies
+
+Every movie page has an **✎ Edit** button — no login needed. Anyone with
+access to the site can correct the title, year, director, synopsis, shelf
+location, ratings, poster/trailer links, genres, languages, subtitles and
+awards through a simple form.
 
 ## Barcode import (recommended)
 

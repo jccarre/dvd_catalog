@@ -121,7 +121,7 @@
                 {% endfor %}
               </p>
               {% if movie.star_rating %}
-                <p class="stars" title="Rating: {{ movie.star_rating }}/5">{{ movie.star_rating|star_display }}</p>
+                <p class="stars" title="{% if movie.imdb_rating %}IMDb: {{ movie.imdb_rating }}/10 &mdash; {% endif %}{{ movie.star_rating }}/5">{{ movie.star_rating|star_display }}</p>
               {% endif %}
             </div>
           </a>

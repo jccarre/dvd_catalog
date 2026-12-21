@@ -1,7 +1,10 @@
 from django.conf import settings
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
+from django.views.generic.edit import UpdateView
 
+from .forms import MovieForm
 from .imports import ensure_trailer
 from .models import Award, Genre, Language, Movie
 
@@ -89,3 +92,14 @@ def movie_detail(request, pk):
     if not movie.trailer_url and settings.TMDB_API_KEY:
         ensure_trailer(movie, settings.TMDB_API_KEY)
     return render(request, "catalog/movie_detail.html", {"movie": movie})
+
+
+class MovieEditView(UpdateView):
+    """Public edit form: anyone (even logged out) can correct a movie."""
+
+    model = Movie
+    form_class = MovieForm
+    template_name = "catalog/movie_edit.html"
+
+    def get_success_url(self):
+        return reverse("catalog:detail", args=[self.object.pk])

@@ -91,6 +91,16 @@ class Movie(models.Model):
         help_text="Rating from 0 to 5 stars (filled from the IMDb rating on import)",
         validators=[MaxValueValidator(5)],
     )
+    imdb_rating = models.DecimalField(
+        max_digits=3,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        help_text="Full IMDb rating, e.g. 7.3 for 7.3/10",
+    )
+    imdb_id = models.CharField(max_length=20, blank=True, help_text="e.g. tt2543164")
+    title_fr = models.CharField(max_length=255, blank=True, help_text="French title")
+    title_en = models.CharField(max_length=255, blank=True, help_text="English title")
     subtitles = models.ManyToManyField(
         Language, blank=True, related_name="subtitle_for_movies"
     )
